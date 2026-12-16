@@ -88,7 +88,7 @@ function AuthScreen() {
     setMessage('')
     const { error } = await supabase.auth.signInWithOtp({
       email,
-      options: { emailRedirectTo: window.location.origin },
+      options: { emailRedirectTo: new URL(import.meta.env.BASE_URL, window.location.origin).toString() },
     })
     setBusy(false)
     setMessage(error ? error.message : 'Ссылка для входа отправлена на почту.')

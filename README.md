@@ -18,9 +18,9 @@ npm.cmd run dev
 2. В SQL Editor примените `supabase/migrations/001_initial.sql`.
 3. Включите Email Auth в Authentication -> Providers.
 4. Добавьте URL приложения в Authentication -> URL Configuration:
-   - Site URL: адрес Vercel или `http://localhost:5173`
-   - Redirect URLs: тот же адрес и `/`
-5. Скопируйте Project URL и anon/publishable key в переменные окружения.
+   - Site URL: `https://masloholst.github.io/Outfeeder/`
+   - Redirect URLs: `https://masloholst.github.io/Outfeeder/` и `http://localhost:5173/`
+5. Скопируйте Project URL и publishable/anon key в переменные окружения.
 6. Не размещайте service-role key в клиентском приложении.
 
 Миграция создает таблицы `categories`, `outfits`, `items`, приватные buckets `outfits` и `item-crops`, а также RLS policies для данных и storage.
@@ -38,11 +38,15 @@ npm.cmd run build
 npm.cmd run lint
 ```
 
-## Публикация на Vercel
+## Публикация на GitHub Pages
 
-1. Импортируйте репозиторий в Vercel.
-2. Framework preset: Vite.
-3. Build command: `npm run build`.
-4. Output directory: `dist`.
-5. Добавьте `VITE_SUPABASE_URL` и `VITE_SUPABASE_ANON_KEY` в Environment Variables.
-6. Задайте production и preview URL в Redirect URLs Supabase.
+Workflow `.github/workflows/deploy.yml` собирает и публикует сайт при push в `main` или вручную через **Actions -> Deploy to GitHub Pages -> Run workflow**.
+
+1. В репозитории откройте **Settings -> Pages** и выберите **GitHub Actions** в разделе **Build and deployment -> Source**.
+2. Откройте **Settings -> Secrets and variables -> Actions -> Variables** и добавьте:
+   - `VITE_SUPABASE_URL` — Project URL из Supabase **Project Settings -> API Keys**.
+   - `VITE_SUPABASE_ANON_KEY` — publishable key (`sb_publishable_...`) или legacy anon key из Supabase **Project Settings -> API Keys**.
+3. Workflow автоматически соберёт `dist` и опубликует сайт по адресу `https://masloholst.github.io/Outfeeder/`.
+4. В Supabase **Authentication -> URL Configuration** добавьте этот адрес как **Site URL** и **Redirect URL**. Для локальной разработки также разрешите `http://localhost:5173/`.
+
+Для деплоя на GitHub Pages не нужны Vercel-аккаунт, Vercel-токен или Supabase Personal Access Token. Supabase URL и publishable/anon key являются клиентской конфигурацией и попадут в браузерный bundle; RLS-политики должны ограничивать доступ к данным. Не используйте `service_role` или Supabase secret key в frontend.
