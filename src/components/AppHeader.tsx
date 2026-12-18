@@ -1,0 +1,23 @@
+import { Plus } from 'lucide-react'
+
+export default function AppHeader({ onHome, onAddPhoto }: {
+  onHome: () => void
+  onAddPhoto: () => void
+}) {
+  return (
+    <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-neutral-200 bg-[#f7f7f5]/95 px-4 backdrop-blur sm:border-b md:px-6">
+      <button type="button" onClick={onHome}>
+        <span className="text-2xl font-bold tracking-tight sm:text-lg">outfeeder</span>
+      </button>
+      <button
+        type="button"
+        aria-label="Add photos to Inspo"
+        title="Add photos to Inspo"
+        onClick={onAddPhoto}
+        className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-700 text-white shadow-sm transition hover:bg-emerald-800 sm:h-9 sm:w-9"
+      >
+        <Plus size={22} />
+      </button>
+    </header>
+  )
+}

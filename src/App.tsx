@@ -22,11 +22,12 @@ import {
   useSortable,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ArrowRight, Check, GripVertical, ImagePlus, Plus, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
+import { ArrowRight, Check, GripVertical, ImagePlus, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import { createSignedUrl } from './lib/storage'
+import AppHeader from './components/AppHeader'
+import NavTab, { NAV_CLASS } from './components/NavTab'
 import CategoryPicker from './components/CategoryPicker'
-import CategoryIcon from './components/CategoryIcon'
 import DeleteCategoryDialog from './components/DeleteCategoryDialog'
 import EditableCategoryName from './components/EditableCategoryName'
 import IconPicker from './components/IconPicker'
@@ -35,6 +36,8 @@ import type { Size } from './lib/justifiedLayout'
 import type { Category, Item, Outfit, OutfitStatus } from './types'
 
 type Tab = 'outfits' | 'library'
+
+const OUTFIT_STATUSES: OutfitStatus[] = ['outfits', 'in_progress', 'analyzed']
 
 function useAppNavigation() {
   const [tab, setTab] = useState<Tab>(() =>
@@ -204,7 +207,7 @@ function SortableOutfitCard({ outfit, size, actionsVisible, onShowActions, onIma
 
 function EmptyAnalysisHint() {
   return (
-    <div className="flex items-end gap-8 pl-[19px] text-neutral-500">
+    <div className="flex items-end gap-8 pl-[calc(12.5%-8px)] text-neutral-500 sm:pl-[25px]">
       <svg
         aria-hidden="true"
         width="16"
@@ -280,25 +283,13 @@ function KanbanColumn({ status, outfits, showEmptyHint, onOpen, onDelete, onStar
   )
 }
 
-function StatusTab({ status, label, selected, onSelect }: {
+function StatusTab({ status, selected, onSelect }: {
   status: OutfitStatus
-  label: string
   selected: boolean
   onSelect: () => void
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `status-tab-${status}`, data: { status } })
-  return (
-    <button
-      ref={setNodeRef}
-      type="button"
-      onClick={onSelect}
-      className={`border-b-2 px-1 pb-2 text-sm transition ${
-        selected ? 'border-neutral-900 font-medium text-neutral-900' : 'border-transparent text-neutral-500 hover:text-neutral-900'
-      } ${isOver ? 'bg-neutral-200' : ''}`}
-    >
-      {label}
-    </button>
-  )
+  return <NavTab section={status} buttonRef={setNodeRef} selected={selected} highlighted={isOver} onSelect={onSelect} />
 }
 
 function OutfitsView({
@@ -508,12 +499,6 @@ function OutfitsView({
     }
   }
 
-  const statuses: { status: OutfitStatus; label: string }[] = [
-    { status: 'outfits', label: 'Outfits' },
-    { status: 'in_progress', label: 'In progress' },
-    { status: 'analyzed', label: 'Analyzed' },
-  ]
-
   function selectStatus(status: OutfitStatus) {
     setSelectedStatus(status)
     if (status !== 'in_progress' || analysisOutfit) return
@@ -570,38 +555,17 @@ function OutfitsView({
       )}
       {statusError && <p role="alert" className="mb-4 text-sm text-red-700">{statusError}</p>}
       <DndContext sensors={sensors} onDragEnd={onDragEnd}>
-        <div className="mb-5 flex items-end gap-5 border-b border-neutral-200">
-          {statuses.map((status) => (
-            <div key={status.status} className="flex items-center gap-1">
-              <StatusTab
-                {...status}
-                selected={selectedStatus === status.status}
-                onSelect={() => selectStatus(status.status)}
-              />
-              {status.status === 'outfits' && (
-                <button
-                  type="button"
-                  aria-label="Add photos to Outfits"
-                  title="Add photos to Outfits"
-                  onClick={() => {
-                    setSelectedStatus('outfits')
-                    fileInput.current?.click()
-                  }}
-                  className="mb-1 flex h-6 w-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-200 hover:text-neutral-900"
-                >
-                  <Plus size={16} />
-                </button>
-              )}
-            </div>
+        <nav className={NAV_CLASS}>
+          {OUTFIT_STATUSES.map((status) => (
+            <StatusTab
+              key={status}
+              status={status}
+              selected={selectedStatus === status}
+              onSelect={() => selectStatus(status)}
+            />
           ))}
-          <button
-            type="button"
-            onClick={onShowLibrary}
-            className="border-b-2 border-transparent px-1 pb-2 text-sm text-neutral-500 transition hover:text-neutral-900"
-          >
-            Item Gallery
-          </button>
-        </div>
+          <NavTab section="library" onSelect={onShowLibrary} />
+        </nav>
         {selectedStatus === 'in_progress' && analysisOutfit ? (
           <AnalysisView
             key={analysisOutfit.id}
@@ -1307,11 +1271,12 @@ function SortableLibraryItem({ item, expanded, onExpand, onDelete, categoryName,
   )
 }
 
-function SortableLibraryCategory({ category, count, isNameTaken, onRename, onDelete, children }: {
+function SortableLibraryCategory({ category, count, isNameTaken, onRename, onUpdateIcon, onDelete, children }: {
   category: Category
   count: number
   isNameTaken: (name: string) => boolean
   onRename: (name: string) => void
+  onUpdateIcon: (iconKey: string | null) => void
   onDelete: () => void
   children: React.ReactNode
 }) {
@@ -1344,7 +1309,12 @@ function SortableLibraryCategory({ category, count, isNameTaken, onRename, onDel
           >
             <GripVertical size={16} />
           </button>
-          <CategoryIcon iconKey={category.icon_key} className="h-5 w-5" />
+          <IconPicker
+            iconKey={category.icon_key}
+            label={category.name}
+            iconClassName="h-6 w-6"
+            onSelect={onUpdateIcon}
+          />
           <EditableCategoryName name={category.name} isTaken={isNameTaken} onRename={onRename} />
         </div>
         <div className="flex items-center gap-1">
@@ -1365,14 +1335,13 @@ function SortableLibraryCategory({ category, count, isNameTaken, onRename, onDel
   )
 }
 
-function LibraryView({ categories, setCategories, items, setItems, outfits = [], onSelectStatus, onAddPhoto }: {
+function LibraryView({ categories, setCategories, items, setItems, outfits = [], onSelectStatus }: {
   categories: Category[]
   setCategories: React.Dispatch<React.SetStateAction<Category[]>>
   items: Item[]
   setItems: React.Dispatch<React.SetStateAction<Item[]>>
   outfits?: Outfit[]
   onSelectStatus: (status: OutfitStatus) => void
-  onAddPhoto: () => void
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [libraryError, setLibraryError] = useState<string | null>(null)
@@ -1390,18 +1359,23 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
     setItems((current) => current.filter((entry) => entry.id !== item.id))
   }
 
-  async function renameCategory(category: Category, name: string) {
-    const setName = (value: string) => setCategories((current) => current.map((entry) =>
-      entry.id === category.id ? { ...entry, name: value } : entry
+  async function updateCategory(
+    category: Category,
+    changes: Partial<Pick<Category, 'name' | 'icon_key'>>,
+    errorMessage: string,
+  ) {
+    const previous = { name: category.name, icon_key: category.icon_key }
+    const apply = (values: Partial<Category>) => setCategories((current) => current.map((entry) =>
+      entry.id === category.id ? { ...entry, ...values } : entry
     ))
-    setName(name)
+    apply(changes)
     setLibraryError(null)
     if (!supabase) return
-    const { error } = await supabase.from('categories').update({ name }).eq('id', category.id)
+    const { error } = await supabase.from('categories').update(changes).eq('id', category.id)
     if (error) {
-      console.error('Could not rename category', error)
-      setName(category.name)
-      setLibraryError('Couldn’t rename the category.')
+      console.error(errorMessage, error)
+      apply(previous)
+      setLibraryError(errorMessage)
     }
   }
 
@@ -1500,36 +1474,11 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
 
   return (
     <div className="pb-16">
-      <nav className="mb-5 flex items-end gap-5 border-b border-neutral-200">
-        {([
-          { status: 'outfits', label: 'Outfits' },
-          { status: 'in_progress', label: 'In progress' },
-          { status: 'analyzed', label: 'Analyzed' },
-        ] as const).map(({ status, label }) => (
-          <div key={status} className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => onSelectStatus(status)}
-              className="border-b-2 border-transparent px-1 pb-2 text-sm text-neutral-500 transition hover:text-neutral-900"
-            >
-              {label}
-            </button>
-            {status === 'outfits' && (
-              <button
-                type="button"
-                aria-label="Add photos to Outfits"
-                title="Add photos to Outfits"
-                onClick={onAddPhoto}
-                className="mb-1 flex h-6 w-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-200 hover:text-neutral-900"
-              >
-                <Plus size={16} />
-              </button>
-            )}
-          </div>
+      <nav className={NAV_CLASS}>
+        {OUTFIT_STATUSES.map((status) => (
+          <NavTab key={status} section={status} onSelect={() => onSelectStatus(status)} />
         ))}
-        <span className="border-b-2 border-neutral-900 px-1 pb-2 text-sm font-medium text-neutral-900">
-          Item Gallery
-        </span>
+        <NavTab section="library" selected />
       </nav>
       {libraryError && <p role="alert" className="mb-3 text-sm text-red-700">{libraryError}</p>}
       {categoryToDelete && (
@@ -1554,7 +1503,10 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
                 isNameTaken={(name) => categories.some((entry) =>
                   entry.id !== category.id && entry.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
                 )}
-                onRename={(name) => void renameCategory(category, name)}
+                onRename={(name) => void updateCategory(category, { name }, 'Couldn’t rename the category.')}
+                onUpdateIcon={(iconKey) =>
+                  void updateCategory(category, { icon_key: iconKey }, 'Couldn’t save the category icon.')
+                }
                 onDelete={() => setCategoryToDelete(category)}
               >
                 {categoryItems.length > 0 && (
@@ -1609,9 +1561,14 @@ function DemoApp() {
 
   return (
     <div className="min-h-screen bg-[#f7f7f5]">
-      <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-neutral-200 bg-[#f7f7f5]/95 px-4 backdrop-blur md:px-6">
-        <button type="button" onClick={() => { setTab('outfits'); setAnalysisOutfit(null) }} className="text-lg font-semibold">outfeeder</button>
-      </header>
+      <AppHeader
+        onHome={() => { setTab('outfits'); setAnalysisOutfit(null) }}
+        onAddPhoto={() => {
+          setSelectedStatus('outfits')
+          setTab('outfits')
+          setAddPhotoRequested(true)
+        }}
+      />
       <div className="mx-auto max-w-[1600px] px-3 py-5 md:px-6">
         {tab === 'outfits' && (
           <OutfitsView
@@ -1645,7 +1602,6 @@ function DemoApp() {
             setItems={setItems}
             outfits={outfits}
             onSelectStatus={(status) => { setSelectedStatus(status); setTab('outfits') }}
-            onAddPhoto={() => { setAddPhotoRequested(true); setTab('outfits') }}
           />
         )}
       </div>
@@ -1730,9 +1686,14 @@ function AuthenticatedApp() {
 
   return (
     <div className="min-h-screen bg-[#f7f7f5]">
-      <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-neutral-200 bg-[#f7f7f5]/95 px-4 backdrop-blur md:px-6">
-        <button type="button" onClick={() => { setTab('outfits'); setAnalysisOutfit(null) }} className="text-lg font-semibold">outfeeder</button>
-      </header>
+      <AppHeader
+        onHome={() => { setTab('outfits'); setAnalysisOutfit(null) }}
+        onAddPhoto={() => {
+          setSelectedStatus('outfits')
+          setTab('outfits')
+          setAddPhotoRequested(true)
+        }}
+      />
       <div className="mx-auto max-w-[1600px] px-3 py-5 md:px-6">
         {tab === 'outfits' && (
           <OutfitsView
@@ -1761,7 +1722,6 @@ function AuthenticatedApp() {
             setItems={setItems}
             outfits={outfits}
             onSelectStatus={(status) => { setSelectedStatus(status); setTab('outfits') }}
-            onAddPhoto={() => { setAddPhotoRequested(true); setTab('outfits') }}
           />
         )}
       </div>

@@ -1,0 +1,60 @@
+import { Heart, Search, Shirt } from 'lucide-react'
+
+export type NavSection = 'outfits' | 'in_progress' | 'analyzed' | 'library'
+
+function HangerIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M9.5 7a2.5 2.5 0 1 1 3.750 2.165c-.8.46-1.250.95-1.250 1.835v.5L2.800 17.300c-1.300.9-.8 2.700.8 2.700h16.800c1.600 0 2.100-1.800.8-2.700L12 11.500" />
+    </svg>
+  )
+}
+
+const SECTIONS = {
+  outfits: { label: 'Inspo', Icon: Heart },
+  in_progress: { label: 'In progress', Icon: Search },
+  analyzed: { label: 'Outfits', Icon: HangerIcon },
+  library: { label: 'Items', Icon: Shirt },
+}
+
+export const NAV_CLASS = 'mb-5 grid grid-cols-4 border-b border-neutral-200 sm:flex sm:items-end sm:gap-6'
+
+/** Icon above the label on phones, icon next to the label on wider screens. */
+export default function NavTab({ section, selected = false, highlighted = false, buttonRef, onSelect }: {
+  section: NavSection
+  selected?: boolean
+  highlighted?: boolean
+  buttonRef?: React.Ref<HTMLButtonElement>
+  onSelect?: () => void
+}) {
+  const { label, Icon } = SECTIONS[section]
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      aria-current={selected ? 'page' : undefined}
+      onClick={onSelect}
+      className={`-mb-px flex min-w-0 flex-col items-center gap-1 border-b-[3px] px-1 pb-2 transition sm:flex-row sm:gap-1.5 sm:border-b-2 ${
+        selected
+          ? 'border-emerald-700 text-neutral-900'
+          : 'border-transparent text-neutral-600 hover:text-neutral-900'
+      } ${highlighted ? 'bg-neutral-200' : ''}`}
+    >
+      <Icon
+        aria-hidden="true"
+        strokeWidth={1.75}
+        className={`h-7 w-7 shrink-0 sm:h-5 sm:w-5 ${selected ? 'text-emerald-700' : ''}`}
+      />
+      <span className={`whitespace-nowrap text-[13px] sm:text-base ${selected ? 'font-semibold' : 'font-medium'}`}>{label}</span>
+    </button>
+  )
+}

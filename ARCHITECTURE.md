@@ -92,9 +92,9 @@ outfits 1:N items
 
 ## Основные экраны
 
-- `Outfits / In progress / Analyzed`: статусные вкладки доски и загрузка изображений
+- `Inspo / In progress / Outfits` (статусы `outfits / in_progress / analyzed`): статусные вкладки доски; загрузка изображений — кнопка `+` в шапке
 - Разбор (внутри `In progress`): исходное фото, выделение, `CategoryPicker` и сохранённые crop-изображения
-- `Item Gallery` (Library): все категории с открытыми компактными галереями
+- `Items` (Library): все категории с открытыми компактными галереями
 - `Stats` (планируется): статистика коллекции, см. [docs/STATISTICS.md](./docs/STATISTICS.md)
 
 ## Безопасность
