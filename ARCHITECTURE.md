@@ -6,7 +6,7 @@
 - Tailwind CSS
 - dnd-kit
 - Canvas API
-- Vercel
+- GitHub Pages (статический хостинг, деплой через GitHub Actions)
 
 На первом этапе Supabase используется как готовая backend-платформа, чтобы быстрее реализовать и проверить пользовательские сценарии. В дальнейшем Supabase должен заменяться собственным backend без переписывания экранов.
 
@@ -23,6 +23,29 @@ UI и сценарии приложения должны работать чер
 Реализации интерфейсов размещаются в адаптерах. Первая реализация — Supabase; будущая — HTTP API собственного backend и выбранное объектное хранилище. Компоненты React не должны зависеть от Supabase SDK, `auth.uid()`, названий bucket'ов или формата signed URL.
 
 На текущем этапе часть запросов Supabase находится непосредственно в `src/App.tsx`. Перед расширением функциональности это следует вынести за указанную границу, сохранив поведение интерфейса и покрыв адаптеры проверками.
+
+## Текущая структура кода
+
+```text
+src/
+  App.tsx                      все экраны: навигация, AuthScreen, OutfitsView (канбан),
+                               AnalysisView (crop), LibraryView, DemoApp, AuthenticatedApp
+  types.ts                     доменные типы Outfit, Item, Category, OutfitStatus
+  lib/supabase.ts              клиент Supabase; isSupabaseConfigured → иначе demo-режим
+  lib/storage.ts               signed URL для приватных файлов
+  components/CategoryPicker.tsx  сетка категорий: выбор, создание, иконка, сортировка
+  components/IconPicker.tsx      выбор иконки с поиском
+  components/CategoryIcon.tsx    отображение иконки по icon_key
+  components/categoryIcons.ts    реестр иконок + маппинг устаревших ключей
+  assets/icons/custom-clothing/  собственные SVG-иконки категорий (используются)
+  assets/icons/clothing/         прежний набор (не используется)
+supabase/migrations/
+  001_initial.sql              таблицы, buckets, RLS
+  002_category_icons.sql       categories.icon_key
+  003_custom_category_icons.sql  перевод старых icon_key на новый набор
+```
+
+Без переменных `VITE_SUPABASE_*` приложение работает в demo-режиме: данные только в памяти вкладки.
 
 ## Модель данных
 
@@ -41,7 +64,7 @@ outfits 1:N items
 
 - `outfits`: `id`, `user_id`, `image_path`, `status`, `sort_order`, `created_at`;
 - `items`: `id`, `user_id`, `source_outfit_id`, `category_id`, `image_path`, `sort_order`, `created_at`;
-- `categories`: `id`, `user_id`, `name`, `sort_order`.
+- `categories`: `id`, `user_id`, `name`, `sort_order`, `icon_key` (ключ иконки из `categoryIcons.ts`; устаревшие ключи разрешаются через `resolveCategoryIconId`).
 
 `outfits.status`: `outfits | in_progress | analyzed`. Над доской находится переключатель этих трёх статусов; одновременно отображаются только карточки выбранного статуса. Перетаскивание карточки на другую вкладку меняет статус. Разбор выбранного аутфита встраивается прямо во вкладку `In progress`, сохраняя статусные вкладки на экране. Идентификаторы и связи должны сохраняться при миграции. Поле `archived` используется для сокрытия исходника из доски, пока с ним связаны вещи.
 
@@ -68,9 +91,10 @@ outfits 1:N items
 
 ## Основные экраны
 
-- `Outfits`: канбан из колонок и загрузка изображений
-- `Analysis`: исходное фото слева и сохранённые crop-изображения справа
-- `Library`: все категории с открытыми компактными галереями
+- `Outfits / In progress / Analyzed`: статусные вкладки доски и загрузка изображений
+- Разбор (внутри `In progress`): исходное фото, выделение, `CategoryPicker` и сохранённые crop-изображения
+- `Item Gallery` (Library): все категории с открытыми компактными галереями
+- `Stats` (планируется): статистика коллекции, см. [docs/STATISTICS.md](./docs/STATISTICS.md)
 
 ## Безопасность
 

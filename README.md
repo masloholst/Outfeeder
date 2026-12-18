@@ -15,7 +15,7 @@ npm.cmd run dev
 ## Настройка Supabase
 
 1. Создайте проект на Supabase.
-2. В SQL Editor примените `supabase/migrations/001_initial.sql`.
+2. В SQL Editor по порядку примените миграции из `supabase/migrations/` (`001_initial.sql`, `002_category_icons.sql`, `003_custom_category_icons.sql`).
 3. Включите Email Auth в Authentication -> Providers.
 4. Добавьте URL приложения в Authentication -> URL Configuration:
    - Site URL: `https://masloholst.github.io/Outfeeder/`
@@ -23,13 +23,19 @@ npm.cmd run dev
 5. Скопируйте Project URL и publishable/anon key в переменные окружения.
 6. Не размещайте service-role key в клиентском приложении.
 
-Миграция создает таблицы `categories`, `outfits`, `items`, приватные buckets `outfits` и `item-crops`, а также RLS policies для данных и storage.
+Миграции создают таблицы `categories`, `outfits`, `items`, приватные buckets `outfits` и `item-crops`, а также RLS policies для данных и storage; `002`/`003` добавляют иконки категорий (`categories.icon_key`).
 
 ## Переход на собственный backend
 
 Supabase — первоначальный backend, а не обязательная постоянная часть интерфейса. Планируемая граница состоит из auth/repository/storage интерфейсов с заменяемыми адаптерами. Перед расширением функциональности прямые вызовы Supabase из React-компонентов следует вынести в Supabase-адаптер. В дальнейшем собственный HTTP API и приватное объектное хранилище подключаются через те же интерфейсы.
 
 Миграция backend должна переносить записи и оригиналы/crops с сохранением ID, `user_id`, связей вещей с аутфитами и категориями, порядка и статусов. До отключения Supabase нужно сверить данные и доступы и иметь план отката. См. [ARCHITECTURE.md](./ARCHITECTURE.md) и [PROJECT_PLAN.md](./PROJECT_PLAN.md).
+
+## Документация
+
+- [PROJECT_PLAN.md](./PROJECT_PLAN.md) — этапы, текущее состояние, технический долг, ближайший план.
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — структура кода, модель данных, backend-граница.
+- [docs/STATISTICS.md](./docs/STATISTICS.md) — спецификация и план раздела статистики.
 
 ## Проверка
 
