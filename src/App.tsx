@@ -28,7 +28,10 @@ import { createSignedUrl } from './lib/storage'
 import CategoryPicker from './components/CategoryPicker'
 import CategoryIcon from './components/CategoryIcon'
 import DeleteCategoryDialog from './components/DeleteCategoryDialog'
+import EditableCategoryName from './components/EditableCategoryName'
 import IconPicker from './components/IconPicker'
+import { useZoomableGallery } from './components/useZoomableGallery'
+import type { Size } from './lib/justifiedLayout'
 import type { Category, Item, Outfit, OutfitStatus } from './types'
 
 type Tab = 'outfits' | 'library'
@@ -58,7 +61,7 @@ function SignedImage({ path, bucket, className, alt, imageRef, imageLoad }: {
   className?: string
   alt: string
   imageRef?: React.Ref<HTMLImageElement>
-  imageLoad?: () => void
+  imageLoad?: (image: HTMLImageElement) => void
 }) {
   const [url, setUrl] = useState<string | null>(null)
   const [error, setError] = useState(false)
@@ -74,7 +77,7 @@ function SignedImage({ path, bucket, className, alt, imageRef, imageLoad }: {
 
   if (error) return <div className={`bg-neutral-100 ${className ?? ''}`} />
   if (!url) return <div className={`animate-pulse bg-neutral-100 ${className ?? ''}`} />
-  return <img ref={imageRef} crossOrigin="anonymous" src={url} className={className} alt={alt} draggable={false} onLoad={imageLoad} />
+  return <img ref={imageRef} crossOrigin="anonymous" src={url} className={className} alt={alt} draggable={false} onLoad={(event) => imageLoad?.(event.currentTarget)} />
 }
 
 function AuthScreen() {
@@ -117,8 +120,12 @@ function AuthScreen() {
   )
 }
 
-function SortableOutfitCard({ outfit, onOpen, onDelete, onStartProcessing }: {
+function SortableOutfitCard({ outfit, size, actionsVisible, onShowActions, onImageLoad, onOpen, onDelete, onStartProcessing }: {
   outfit: Outfit
+  size?: Size
+  actionsVisible: boolean
+  onShowActions: () => void
+  onImageLoad: (image: HTMLImageElement) => void
   onOpen: () => void
   onDelete: () => void
   onStartProcessing: () => void
@@ -127,17 +134,31 @@ function SortableOutfitCard({ outfit, onOpen, onDelete, onStartProcessing }: {
     id: outfit.id,
     data: { status: outfit.status },
   })
+  const touchRef = useRef(false)
+
+  // Touch screens have no hover: the first tap reveals the buttons, the next one opens the outfit.
+  function activate() {
+    if (touchRef.current && !actionsVisible) onShowActions()
+    else onOpen()
+  }
+
   return (
     <article
       ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.35 : 1 }}
-      className="group relative inline-flex w-fit max-w-full overflow-hidden rounded-lg"
-      onDoubleClick={onOpen}
+      data-gallery-id={outfit.id}
+      style={{
+        ...size,
+        transform: CSS.Translate.toString(transform),
+        transition,
+        opacity: isDragging ? 0.35 : 1,
+      }}
+      className="group relative max-w-full select-none overflow-hidden rounded-lg [-webkit-touch-callout:none]"
+      onPointerDownCapture={(event) => { touchRef.current = event.pointerType === 'touch' }}
     >
       <button
         type="button"
-        className="block max-w-full"
-        onClick={onOpen}
+        className="block h-full w-full"
+        onClick={activate}
         {...attributes}
         {...listeners}
       >
@@ -145,10 +166,17 @@ function SortableOutfitCard({ outfit, onOpen, onDelete, onStartProcessing }: {
           path={outfit.image_path}
           bucket="outfits"
           alt=""
-          className="block h-44 w-auto max-w-full object-contain sm:h-48 xl:h-52"
+          imageLoad={onImageLoad}
+          className="block h-full w-full object-cover"
         />
       </button>
-      <div className="absolute right-2 top-2 flex flex-col gap-1 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+      <div
+        className={`absolute right-2 top-2 flex flex-col gap-1 transition ${
+          actionsVisible
+            ? 'opacity-100'
+            : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100'
+        }`}
+      >
         <button
           type="button"
           aria-label="Delete outfit"
@@ -205,6 +233,19 @@ function KanbanColumn({ status, outfits, showEmptyHint, onOpen, onDelete, onStar
   onStartProcessing: (outfit: Outfit) => void
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `column-${status}`, data: { status } })
+  const { containerRef, sizes, reportImage } = useZoomableGallery(outfits.map((outfit) => outfit.image_path))
+  const [activeOutfitId, setActiveOutfitId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!activeOutfitId) return
+    const hideActions = (event: PointerEvent) => {
+      const card = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-gallery-id]') : null
+      if (card?.dataset.galleryId !== activeOutfitId) setActiveOutfitId(null)
+    }
+    document.addEventListener('pointerdown', hideActions)
+    return () => document.removeEventListener('pointerdown', hideActions)
+  }, [activeOutfitId])
+
   return (
     <section
       ref={setNodeRef}
@@ -216,11 +257,18 @@ function KanbanColumn({ status, outfits, showEmptyHint, onOpen, onDelete, onStar
         </div>
       )}
       <SortableContext items={outfits.map((item) => item.id)} strategy={rectSortingStrategy}>
-        <div className="flex flex-wrap items-start gap-[5px]">
-          {outfits.map((outfit) => (
+        <div
+          ref={containerRef}
+          className="flex touch-pan-y flex-wrap items-start gap-[5px] [overflow-anchor:none]"
+        >
+          {outfits.map((outfit, index) => (
             <SortableOutfitCard
               key={outfit.id}
               outfit={outfit}
+              size={sizes[index]}
+              actionsVisible={activeOutfitId === outfit.id}
+              onShowActions={() => setActiveOutfitId(outfit.id)}
+              onImageLoad={(image) => reportImage(outfit.image_path, image)}
               onOpen={() => onOpen(outfit)}
               onDelete={() => onDelete(outfit)}
               onStartProcessing={() => onStartProcessing(outfit)}
@@ -291,7 +339,10 @@ function OutfitsView({
   const [draggingFile, setDraggingFile] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const handledAddPhotoRequest = useRef(false)
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+  )
 
   useEffect(() => {
     if (!addPhotoRequested) {
@@ -1256,9 +1307,11 @@ function SortableLibraryItem({ item, expanded, onExpand, onDelete, categoryName,
   )
 }
 
-function SortableLibraryCategory({ category, count, onDelete, children }: {
+function SortableLibraryCategory({ category, count, isNameTaken, onRename, onDelete, children }: {
   category: Category
   count: number
+  isNameTaken: (name: string) => boolean
+  onRename: (name: string) => void
   onDelete: () => void
   children: React.ReactNode
 }) {
@@ -1292,7 +1345,7 @@ function SortableLibraryCategory({ category, count, onDelete, children }: {
             <GripVertical size={16} />
           </button>
           <CategoryIcon iconKey={category.icon_key} className="h-5 w-5" />
-          <h2 className="text-sm font-medium">{category.name}</h2>
+          <EditableCategoryName name={category.name} isTaken={isNameTaken} onRename={onRename} />
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -1322,7 +1375,7 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
   onAddPhoto: () => void
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  const [orderError, setOrderError] = useState<string | null>(null)
+  const [libraryError, setLibraryError] = useState<string | null>(null)
   const [categoryToDelete, setCategoryToDelete] = useState<Category | null>(null)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
 
@@ -1335,6 +1388,21 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
     await supabase.storage.from('item-crops').remove([item.image_path])
     await supabase.from('items').delete().eq('id', item.id)
     setItems((current) => current.filter((entry) => entry.id !== item.id))
+  }
+
+  async function renameCategory(category: Category, name: string) {
+    const setName = (value: string) => setCategories((current) => current.map((entry) =>
+      entry.id === category.id ? { ...entry, name: value } : entry
+    ))
+    setName(name)
+    setLibraryError(null)
+    if (!supabase) return
+    const { error } = await supabase.from('categories').update({ name }).eq('id', category.id)
+    if (error) {
+      console.error('Could not rename category', error)
+      setName(category.name)
+      setLibraryError('Couldn’t rename the category.')
+    }
   }
 
   async function deleteCategory(category: Category): Promise<string | null> {
@@ -1385,14 +1453,14 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
       const reordered = arrayMove(categories, oldIndex, newIndex)
         .map((category, index) => ({ ...category, sort_order: index }))
       setCategories(reordered)
-      setOrderError(null)
+      setLibraryError(null)
       if (supabase) {
         const results = await Promise.all(reordered.map((category) =>
           supabase!.from('categories').update({ sort_order: category.sort_order }).eq('id', category.id)
         ))
         if (results.some((result) => result.error)) {
           setCategories(categories)
-          setOrderError('Couldn’t save the category order.')
+          setLibraryError('Couldn’t save the category order.')
         }
       }
       return
@@ -1463,7 +1531,7 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
           Item Gallery
         </span>
       </nav>
-      {orderError && <p role="alert" className="mb-3 text-sm text-red-700">{orderError}</p>}
+      {libraryError && <p role="alert" className="mb-3 text-sm text-red-700">{libraryError}</p>}
       {categoryToDelete && (
         <DeleteCategoryDialog
           name={categoryToDelete.name}
@@ -1483,6 +1551,10 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
                 key={category.id}
                 category={category}
                 count={categoryItems.length}
+                isNameTaken={(name) => categories.some((entry) =>
+                  entry.id !== category.id && entry.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
+                )}
+                onRename={(name) => void renameCategory(category, name)}
                 onDelete={() => setCategoryToDelete(category)}
               >
                 {categoryItems.length > 0 && (
