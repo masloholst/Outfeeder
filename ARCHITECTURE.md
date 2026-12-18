@@ -28,8 +28,8 @@ UI и сценарии приложения должны работать чер
 
 ```text
 src/
-  App.tsx                      все экраны: навигация, AuthScreen, OutfitsView (канбан),
-                               AnalysisView (crop), LibraryView, DemoApp, AuthenticatedApp
+  App.tsx                      все экраны: навигация, OutfitsView (канбан),
+                               AnalysisView (crop), LibraryView, UserApp
   types.ts                     доменные типы Outfit, Item, Category, OutfitStatus
   lib/supabase.ts              клиент Supabase; isSupabaseConfigured → иначе demo-режим
   lib/storage.ts               signed URL для приватных файлов
@@ -46,7 +46,7 @@ supabase/migrations/
   004_item_outfit_order.sql    items.outfit_sort_order
 ```
 
-Без переменных `VITE_SUPABASE_*` приложение работает в demo-режиме: данные только в памяти вкладки.
+Без переменных `VITE_SUPABASE_*` приложение работает только в локальном режиме. `lib/backend.ts` выбирает хранилище: IndexedDB на устройстве (`lib/localBackend.ts`, повторяет используемую часть API Supabase) или Supabase после входа владельца.
 
 ## Модель данных
 

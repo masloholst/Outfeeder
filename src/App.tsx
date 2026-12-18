@@ -24,8 +24,13 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { ArrowRight, Check, GripVertical, ImagePlus, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
-import { isSupabaseConfigured, supabase } from './lib/supabase'
+import { backend, selectBackend } from './lib/backend'
+import { LOCAL_USER_ID } from './lib/localBackend'
+import { supabase } from './lib/supabase'
 import { createSignedUrl } from './lib/storage'
+import AccountMenu from './components/AccountMenu'
+import AuthScreen from './components/AuthScreen'
+import DeviceMenu from './components/DeviceMenu'
 import AppHeader from './components/AppHeader'
 import NavTab, { NAV_CLASS } from './components/NavTab'
 import CategoryPicker from './components/CategoryPicker'
@@ -82,46 +87,6 @@ function SignedImage({ path, bucket, className, alt, imageRef, imageLoad }: {
   if (error) return <div className={`bg-neutral-100 ${className ?? ''}`} />
   if (!url) return <div className={`animate-pulse bg-neutral-100 ${className ?? ''}`} />
   return <img ref={imageRef} crossOrigin="anonymous" src={url} className={className} alt={alt} draggable={false} onLoad={(event) => imageLoad?.(event.currentTarget)} />
-}
-
-function AuthScreen() {
-  const [email, setEmail] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
-
-  async function signIn(e: React.FormEvent) {
-    e.preventDefault()
-    if (!supabase) return
-
-    setBusy(true)
-    setMessage('')
-    const { error } = await supabase.auth.signInWithOtp({
-      email,
-      options: { emailRedirectTo: new URL(import.meta.env.BASE_URL, window.location.origin).toString() },
-    })
-    setBusy(false)
-    setMessage(error ? error.message : 'Sign-in link sent. Check your email.')
-  }
-
-  return (
-    <main className="min-h-screen bg-[#f7f7f5] flex items-center justify-center p-6">
-      <form onSubmit={signIn} className="w-full max-w-sm">
-        <h1 className="text-3xl font-semibold">outfeeder</h1>
-        <label className="mt-8 block text-sm text-neutral-600">Email</label>
-        <input
-          type="email"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          className="mt-2 w-full rounded-none border-x-0 border-t-0 border-b border-neutral-400 bg-transparent px-0 py-3 outline-none focus:border-neutral-900"
-        />
-        <button disabled={busy} className="mt-6 w-full border border-neutral-900 px-4 py-3 text-sm hover:bg-neutral-900 hover:text-white disabled:opacity-50">
-          {busy ? 'Sending…' : 'Email me a sign-in link'}
-        </button>
-        {message && <p className="mt-4 text-sm text-neutral-600">{message}</p>}
-      </form>
-    </main>
-  )
 }
 
 function SortableOutfitCard({ outfit, size, actionsVisible, onShowActions, onImageLoad, onOpen, onDelete, onStartProcessing }: {
@@ -317,7 +282,6 @@ function OutfitsView({
   analysisOutfit,
   categories,
   setCategories,
-  items,
   setItems,
   onOpen,
   onCompleteAnalysis,
@@ -333,7 +297,6 @@ function OutfitsView({
   analysisOutfit: Outfit | null
   categories: Category[]
   setCategories: React.Dispatch<React.SetStateAction<Category[]>>
-  items: Item[]
   setItems: React.Dispatch<React.SetStateAction<Item[]>>
   onOpen: (outfit: Outfit) => void
   onCompleteAnalysis: () => void
@@ -362,35 +325,23 @@ function OutfitsView({
     onAddPhotoRequestHandled()
   }, [addPhotoRequested, onAddPhotoRequestHandled])
 
-  const upload = useCallback(async (file: File) => {
-    if (!supabase) {
-      const id = crypto.randomUUID()
-      const maxOrder = outfits.filter((o) => o.status === 'outfits').reduce((max, o) => Math.max(max, o.sort_order), -1)
-      setOutfits((current) => [{
-        id,
-        user_id: 'demo',
-        image_path: URL.createObjectURL(file),
-        status: 'outfits',
-        sort_order: maxOrder + 1,
-        created_at: new Date().toISOString(),
-      }, ...current])
-      return
-    }
-    const { data: { user } } = await supabase.auth.getUser()
+  const upload = useCallback(async (file: File, index = 0) => {
+    const { data: { user } } = await backend.auth.getUser()
     if (!user) return
     const id = crypto.randomUUID()
     const extension = file.name.split('.').pop()?.toLowerCase() || 'jpg'
     const path = `${user.id}/${id}.${extension}`
-    const uploadResult = await supabase.storage.from('outfits').upload(path, file, {
+    const uploadResult = await backend.storage.from('outfits').upload(path, file, {
       cacheControl: '3600',
       upsert: false,
       contentType: file.type,
     })
     if (uploadResult.error) throw uploadResult.error
-    const maxOrder = outfits.filter((o) => o.status === 'outfits').reduce((max, o) => Math.max(max, o.sort_order), -1)
-    const { data, error } = await supabase
+    // New photos go on top. The index keeps photos added together in the order shown on screen.
+    const firstOrder = outfits.filter((o) => o.status === 'outfits').reduce((min, o) => Math.min(min, o.sort_order), 0)
+    const { data, error } = await backend
       .from('outfits')
-      .insert({ id, user_id: user.id, image_path: path, status: 'outfits', sort_order: maxOrder + 1 })
+      .insert({ id, user_id: user.id, image_path: path, status: 'outfits', sort_order: firstOrder - 1 - index })
       .select()
       .single()
     if (error) throw error
@@ -399,10 +350,10 @@ function OutfitsView({
 
   const handleFiles = useCallback(async (files: File[]) => {
     setSelectedStatus('outfits')
-    for (const file of files) {
+    for (const [index, file] of files.entries()) {
       if (!file.type.startsWith('image/')) continue
       try {
-        await upload(file)
+        await upload(file, index)
       } catch {
         setUploadErrors((current) => [...current, { file, key: `${file.name}-${file.lastModified}-${crypto.randomUUID()}` }])
       }
@@ -438,36 +389,29 @@ function OutfitsView({
   }
 
   async function deleteOutfit(outfit: Outfit) {
-    if (!supabase) {
-      if (outfit.image_path.startsWith('blob:')) URL.revokeObjectURL(outfit.image_path)
-      setOutfits((current) => current.filter((item) => item.id !== outfit.id))
-      return
-    }
-    const { count, error } = await supabase
+    const { count, error } = await backend
       .from('items')
       .select('id', { count: 'exact', head: true })
       .eq('source_outfit_id', outfit.id)
     if (error) return
     if ((count ?? 0) > 0) {
-      await supabase.from('outfits').update({ archived: true }).eq('id', outfit.id)
+      await backend.from('outfits').update({ archived: true }).eq('id', outfit.id)
     } else {
-      await supabase.storage.from('outfits').remove([outfit.image_path])
-      await supabase.from('outfits').delete().eq('id', outfit.id)
+      await backend.storage.from('outfits').remove([outfit.image_path])
+      await backend.from('outfits').delete().eq('id', outfit.id)
     }
     setOutfits((current) => current.filter((item) => item.id !== outfit.id))
   }
 
   async function moveToProcessing(outfit: Outfit) {
     setStatusError(null)
-    if (supabase) {
-      const { error } = await supabase
-        .from('outfits')
-        .update({ status: 'in_progress' })
-        .eq('id', outfit.id)
-      if (error) {
-        setStatusError('Couldn’t move the outfit to In progress. Please try again.')
-        return
-      }
+    const { error } = await backend
+      .from('outfits')
+      .update({ status: 'in_progress' })
+      .eq('id', outfit.id)
+    if (error) {
+      setStatusError('Couldn’t move the outfit to In progress. Please try again.')
+      return
     }
     setOutfits((current) => current.map((item) =>
       item.id === outfit.id ? { ...item, status: 'in_progress' } : item
@@ -505,14 +449,12 @@ function OutfitsView({
     }))
     setOutfits(next)
     setSelectedStatus(targetStatus)
-    if (supabase) {
-      if (active.status !== targetStatus) {
-        await supabase.from('outfits').update({ status: targetStatus }).eq('id', activeId)
-      }
-      await Promise.all(reordered.map((item, index) =>
-        supabase!.from('outfits').update({ sort_order: index }).eq('id', item.id)
-      ))
+    if (active.status !== targetStatus) {
+      await backend.from('outfits').update({ status: targetStatus }).eq('id', activeId)
     }
+    await Promise.all(reordered.map((item, index) =>
+      backend.from('outfits').update({ sort_order: index }).eq('id', item.id)
+    ))
   }
 
   function selectStatus(status: OutfitStatus) {
@@ -588,7 +530,6 @@ function OutfitsView({
             outfit={analysisOutfit}
             categories={categories}
             setCategories={setCategories}
-            items={items}
             setItems={setItems}
             onComplete={onCompleteAnalysis}
           />
@@ -694,11 +635,10 @@ function SortableSavedItem({ item, category, onUpdateIcon, onDelete }: {
   )
 }
 
-function AnalysisView({ outfit, categories, setCategories, items, setItems, onComplete }: {
+function AnalysisView({ outfit, categories, setCategories, setItems, onComplete }: {
   outfit: Outfit
   categories: Category[]
   setCategories: React.Dispatch<React.SetStateAction<Category[]>>
-  items: Item[]
   setItems: React.Dispatch<React.SetStateAction<Item[]>>
   onComplete: () => void
 }) {
@@ -727,11 +667,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
   )
 
   useEffect(() => {
-    if (!supabase) {
-      setSaved(sortByOutfitOrder(items.filter((item) => item.source_outfit_id === outfit.id)))
-      return
-    }
-    supabase
+    backend
       .from('items')
       .select('*')
       .eq('source_outfit_id', outfit.id)
@@ -739,7 +675,9 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
   }, [outfit.id])
 
   useEffect(() => {
-    supabase?.from('outfits').update({ status: 'in_progress' }).eq('id', outfit.id)
+    // The request is only sent once the query is awaited or given a callback.
+    backend.from('outfits').update({ status: 'in_progress' }).eq('id', outfit.id)
+      .then(({ error }) => { if (error) console.error('Could not move the outfit to In progress', error) })
   }, [outfit.id])
 
   const getImageBounds = useCallback(() => {
@@ -894,37 +832,20 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
   }
 
   async function savePending(crop: PendingCrop, categoryId: string) {
-    if (!supabase) {
-      const id = crypto.randomUUID()
-      const item: Item = {
-        id,
-        user_id: 'demo',
-        source_outfit_id: outfit.id,
-        category_id: categoryId,
-        image_path: URL.createObjectURL(crop.blob),
-        sort_order: saved.filter((entry) => entry.category_id === categoryId).length,
-        created_at: new Date().toISOString(),
-      }
-      setSaved((current) => [...current, item])
-      setItems((current) => [...current, item])
-      setPending((current) => current.filter((entry) => entry.id !== crop.id))
-      return
-    }
-    if (!supabase) return
     setPending((current) => current.map((item) => item.id === crop.id ? { ...item, saving: true, error: undefined } : item))
     try {
-      const { data: { user } } = await supabase.auth.getUser()
+      const { data: { user } } = await backend.auth.getUser()
       if (!user) throw new Error('You’re not signed in')
       const id = crypto.randomUUID()
       const path = `${user.id}/${id}.jpg`
-      const upload = await supabase.storage.from('item-crops').upload(path, crop.blob, {
+      const upload = await backend.storage.from('item-crops').upload(path, crop.blob, {
         cacheControl: '3600',
         upsert: false,
         contentType: 'image/jpeg',
       })
       if (upload.error) throw upload.error
       const maxOrder = saved.filter((item) => item.category_id === categoryId).length
-      const { data, error } = await supabase
+      const { data, error } = await backend
         .from('items')
         .insert({
           id,
@@ -937,7 +858,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
         .select()
         .single()
       if (error) {
-        await supabase.storage.from('item-crops').remove([path])
+        await backend.storage.from('item-crops').remove([path])
         throw error
       }
       setSaved((current) => [...current, data as Item])
@@ -964,25 +885,15 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
     const orderedCategories = [...categories].sort((a, b) => a.sort_order - b.sort_order)
     let category: Category
     try {
-      if (!supabase) {
-        category = {
-          id: `demo-category-${crypto.randomUUID()}`,
-          user_id: 'demo',
-          name,
-          sort_order: 0,
-          icon_key: iconKey,
-        }
-      } else {
-        const { data: { user } } = await supabase.auth.getUser()
-        if (!user) throw new Error('You’re not signed in')
-        const { data, error } = await supabase
-          .from('categories')
-          .insert({ user_id: user.id, name, sort_order: 0, icon_key: iconKey })
-          .select()
-          .single()
-        if (error) throw error
-        category = data as Category
-      }
+      const { data: { user } } = await backend.auth.getUser()
+      if (!user) throw new Error('You’re not signed in')
+      const { data, error } = await backend
+        .from('categories')
+        .insert({ user_id: user.id, name, sort_order: 0, icon_key: iconKey })
+        .select()
+        .single()
+      if (error) throw error
+      category = data as Category
     } catch (error) {
       console.error('Could not create category', error)
       setCategoryError('Couldn’t create the category.')
@@ -994,16 +905,14 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
       ...orderedCategories.map((entry, index) => ({ ...entry, sort_order: index + 1 })),
     ]
     setCategories(nextCategories)
-    if (supabase) {
-      try {
-        const results = await Promise.all(nextCategories.slice(1).map((entry) =>
-          supabase!.from('categories').update({ sort_order: entry.sort_order }).eq('id', entry.id)
-        ))
-        if (results.some((result) => result.error)) throw new Error('Category order update failed')
-      } catch (error) {
-        console.error('Could not shift categories after creation', error)
-        setCategoryError('Category created, but the order couldn’t be fully saved.')
-      }
+    try {
+      const results = await Promise.all(nextCategories.slice(1).map((entry) =>
+        backend.from('categories').update({ sort_order: entry.sort_order }).eq('id', entry.id)
+      ))
+      if (results.some((result) => result.error)) throw new Error('Category order update failed')
+    } catch (error) {
+      console.error('Could not shift categories after creation', error)
+      setCategoryError('Category created, but the order couldn’t be fully saved.')
     }
     return true
   }
@@ -1012,10 +921,9 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
     const previous = [...categories].sort((a, b) => a.sort_order - b.sort_order)
     setCategories(reordered)
     setCategoryError(null)
-    if (!supabase) return
     try {
       const results = await Promise.all(reordered.map((category) =>
-        supabase!.from('categories').update({ sort_order: category.sort_order }).eq('id', category.id)
+        backend.from('categories').update({ sort_order: category.sort_order }).eq('id', category.id)
       ))
       if (results.some((result) => result.error)) throw new Error('Couldn’t save the category order.')
     } catch (error) {
@@ -1030,9 +938,8 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
       entry.id === category.id ? { ...entry, icon_key: iconKey } : entry
     ))
     setCategoryError(null)
-    if (!supabase) return
     try {
-      const { error } = await supabase
+      const { error } = await backend
         .from('categories')
         .update({ icon_key: iconKey })
         .eq('id', category.id)
@@ -1060,9 +967,8 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
     const reordered = arrayMove(saved, oldIndex, newIndex)
     applyOutfitOrder(new Map(reordered.map((item, index) => [item.id, index])))
     setItemOrderError(null)
-    if (!supabase) return
     const results = await Promise.all(reordered.map((item, index) =>
-      supabase!.from('items').update({ outfit_sort_order: index }).eq('id', item.id)
+      backend.from('items').update({ outfit_sort_order: index }).eq('id', item.id)
     ))
     const failed = results.find((result) => result.error)
     if (failed) {
@@ -1073,14 +979,8 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
   }
 
   async function deleteSavedItem(item: Item) {
-    if (!supabase) {
-      if (item.image_path.startsWith('blob:')) URL.revokeObjectURL(item.image_path)
-      setSaved((current) => current.filter((entry) => entry.id !== item.id))
-      setItems((current) => current.filter((entry) => entry.id !== item.id))
-      return
-    }
-    await supabase.storage.from('item-crops').remove([item.image_path])
-    await supabase.from('items').delete().eq('id', item.id)
+    await backend.storage.from('item-crops').remove([item.image_path])
+    await backend.from('items').delete().eq('id', item.id)
     setSaved((current) => current.filter((entry) => entry.id !== item.id))
     setItems((current) => current.filter((entry) => entry.id !== item.id))
   }
@@ -1221,13 +1121,12 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
   )
 }
 
-function SortableLibraryItem({ item, expanded, onExpand, onDelete, categoryName, outfitPath: sourceOutfitPath }: {
+function SortableLibraryItem({ item, expanded, onExpand, onDelete, categoryName }: {
   item: Item
   expanded: boolean
   onExpand: () => void
   onDelete: () => void
   categoryName: string
-  outfitPath?: string
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.id,
@@ -1236,12 +1135,8 @@ function SortableLibraryItem({ item, expanded, onExpand, onDelete, categoryName,
   const [outfitPath, setOutfitPath] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!supabase) {
-      setOutfitPath(sourceOutfitPath ?? null)
-      return
-    }
     if (!expanded) return
-    supabase
+    backend
       .from('outfits')
       .select('image_path')
       .eq('id', item.source_outfit_id)
@@ -1351,12 +1246,11 @@ function SortableLibraryCategory({ category, count, isNameTaken, onRename, onUpd
   )
 }
 
-function LibraryView({ categories, setCategories, items, setItems, outfits = [], onSelectStatus }: {
+function LibraryView({ categories, setCategories, items, setItems, onSelectStatus }: {
   categories: Category[]
   setCategories: React.Dispatch<React.SetStateAction<Category[]>>
   items: Item[]
   setItems: React.Dispatch<React.SetStateAction<Item[]>>
-  outfits?: Outfit[]
   onSelectStatus: (status: OutfitStatus) => void
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
@@ -1365,13 +1259,8 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
 
   async function deleteItem(item: Item) {
-    if (!supabase) {
-      if (item.image_path.startsWith('blob:')) URL.revokeObjectURL(item.image_path)
-      setItems((current) => current.filter((entry) => entry.id !== item.id))
-      return
-    }
-    await supabase.storage.from('item-crops').remove([item.image_path])
-    await supabase.from('items').delete().eq('id', item.id)
+    await backend.storage.from('item-crops').remove([item.image_path])
+    await backend.from('items').delete().eq('id', item.id)
     setItems((current) => current.filter((entry) => entry.id !== item.id))
   }
 
@@ -1386,8 +1275,7 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
     ))
     apply(changes)
     setLibraryError(null)
-    if (!supabase) return
-    const { error } = await supabase.from('categories').update(changes).eq('id', category.id)
+    const { error } = await backend.from('categories').update(changes).eq('id', category.id)
     if (error) {
       console.error(errorMessage, error)
       apply(previous)
@@ -1396,34 +1284,27 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
   }
 
   async function deleteCategory(category: Category): Promise<string | null> {
-    if (supabase) {
-      try {
-        // Rows go first: a failed file cleanup must not leave items pointing at missing images.
-        const { data: deletedItems, error: itemsError } = await supabase
-          .from('items')
-          .delete()
-          .eq('category_id', category.id)
-          .select('image_path')
-        if (itemsError) throw itemsError
-        setItems((current) => current.filter((item) => item.category_id !== category.id))
-
-        const paths = (deletedItems ?? []).map((item) => item.image_path as string)
-        if (paths.length > 0) {
-          const { error: storageError } = await supabase.storage.from('item-crops').remove(paths)
-          if (storageError) console.error('Could not remove category images', storageError)
-        }
-
-        const { error: categoryError } = await supabase.from('categories').delete().eq('id', category.id)
-        if (categoryError) throw categoryError
-      } catch (error) {
-        console.error('Could not delete category', error)
-        return 'Couldn’t fully delete the category. Please try again.'
-      }
-    } else {
-      items
-        .filter((item) => item.category_id === category.id && item.image_path.startsWith('blob:'))
-        .forEach((item) => URL.revokeObjectURL(item.image_path))
+    try {
+      // Rows go first: a failed file cleanup must not leave items pointing at missing images.
+      const { data: deletedItems, error: itemsError } = await backend
+        .from('items')
+        .delete()
+        .eq('category_id', category.id)
+        .select('image_path')
+      if (itemsError) throw itemsError
       setItems((current) => current.filter((item) => item.category_id !== category.id))
+
+      const paths = (deletedItems ?? []).map((item) => item.image_path as string)
+      if (paths.length > 0) {
+        const { error: storageError } = await backend.storage.from('item-crops').remove(paths)
+        if (storageError) console.error('Could not remove category images', storageError)
+      }
+
+      const { error: categoryError } = await backend.from('categories').delete().eq('id', category.id)
+      if (categoryError) throw categoryError
+    } catch (error) {
+      console.error('Could not delete category', error)
+      return 'Couldn’t fully delete the category. Please try again.'
     }
     setCategories((current) => current.filter((entry) => entry.id !== category.id))
     return null
@@ -1444,14 +1325,12 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
         .map((category, index) => ({ ...category, sort_order: index }))
       setCategories(reordered)
       setLibraryError(null)
-      if (supabase) {
-        const results = await Promise.all(reordered.map((category) =>
-          supabase!.from('categories').update({ sort_order: category.sort_order }).eq('id', category.id)
-        ))
-        if (results.some((result) => result.error)) {
-          setCategories(categories)
-          setLibraryError('Couldn’t save the category order.')
-        }
+      const results = await Promise.all(reordered.map((category) =>
+        backend.from('categories').update({ sort_order: category.sort_order }).eq('id', category.id)
+      ))
+      if (results.some((result) => result.error)) {
+        setCategories(categories)
+        setLibraryError('Couldn’t save the category order.')
       }
       return
     }
@@ -1472,11 +1351,9 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
       const withoutCategory = current.filter((item) => item.category_id !== categoryId)
       return [...withoutCategory, ...reordered]
     })
-    if (supabase) {
-      await Promise.all(reordered.map((item, index) =>
-        supabase!.from('items').update({ sort_order: index }).eq('id', item.id)
-      ))
-    }
+    await Promise.all(reordered.map((item, index) =>
+      backend.from('items').update({ sort_order: index }).eq('id', item.id)
+    ))
   }
 
   function toggleExpanded(id: string) {
@@ -1533,7 +1410,6 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
                           key={item.id}
                           item={item}
                           categoryName={category.name}
-                          outfitPath={outfits.find((outfit) => outfit.id === item.source_outfit_id)?.image_path}
                           expanded={expanded.has(item.id)}
                           onExpand={() => toggleExpanded(item.id)}
                           onDelete={() => void deleteItem(item)}
@@ -1551,83 +1427,64 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
   )
 }
 
+// Remembers that this browser belongs to the owner, so an expired session asks to sign in
+// again instead of silently showing an empty on-device library.
+const ACCOUNT_MODE_KEY = 'outfeeder:account'
+
 export default function App() {
-  if (!isSupabaseConfigured) return <DemoApp />
+  const [session, setSession] = useState<Session | null>(null)
+  const [loading, setLoading] = useState(supabase !== null)
+  const [signingIn, setSigningIn] = useState(() =>
+    supabase !== null && localStorage.getItem(ACCOUNT_MODE_KEY) !== null
+  )
 
-  return <AuthenticatedApp />
-}
+  useEffect(() => {
+    if (!supabase) return
+    const applySession = (nextSession: Session | null) => {
+      if (nextSession) {
+        localStorage.setItem(ACCOUNT_MODE_KEY, '1')
+        setSigningIn(true)
+      }
+      selectBackend(nextSession !== null)
+      setSession(nextSession)
+      setLoading(false)
+    }
+    supabase.auth.getSession().then(({ data }) => applySession(data.session))
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => applySession(nextSession))
+    return () => data.subscription.unsubscribe()
+  }, [])
 
-function DemoApp() {
-  const { tab, setTab, selectedStatus, setSelectedStatus } = useAppNavigation()
-  const [addPhotoRequested, setAddPhotoRequested] = useState(false)
-  const [outfits, setOutfits] = useState<Outfit[]>([])
-  const [categories, setCategories] = useState<Category[]>([])
-  const [items, setItems] = useState<Item[]>([])
-  const [analysisOutfit, setAnalysisOutfit] = useState<Outfit | null>(null)
-
-  async function completeAnalysis() {
-    if (!analysisOutfit) return
-    setOutfits((current) => current.map((item) =>
-      item.id === analysisOutfit.id ? { ...item, status: 'analyzed' } : item
-    ))
-    setSelectedStatus('analyzed')
-    setAnalysisOutfit(null)
-    setTab('outfits')
+  if (loading) return <div className="min-h-screen bg-[#f7f7f5]" />
+  // The key drops all loaded data when the app switches between the account and the device.
+  if (session) {
+    return (
+      <UserApp
+        key={session.user.id}
+        userId={session.user.id}
+        menu={<AccountMenu email={session.user.email ?? ''} />}
+      />
+    )
   }
-
-  return (
-    <div className="min-h-screen bg-[#f7f7f5]">
-      <AppHeader
-        onHome={() => { setTab('outfits'); setAnalysisOutfit(null) }}
-        onAddPhoto={() => {
-          setSelectedStatus('outfits')
-          setTab('outfits')
-          setAddPhotoRequested(true)
+  if (signingIn) {
+    return (
+      <AuthScreen
+        onCancel={() => {
+          localStorage.removeItem(ACCOUNT_MODE_KEY)
+          setSigningIn(false)
         }}
       />
-      <div className="mx-auto max-w-[1600px] px-3 py-5 md:px-6">
-        {tab === 'outfits' && (
-          <OutfitsView
-            outfits={outfits}
-            outfitsLoaded
-            setOutfits={setOutfits}
-            selectedStatus={selectedStatus}
-            setSelectedStatus={setSelectedStatus}
-            analysisOutfit={analysisOutfit}
-            categories={categories}
-            setCategories={setCategories}
-            items={items}
-            setItems={setItems}
-            onOpen={(outfit) => {
-              setOutfits((current) => current.map((item) =>
-                item.id === outfit.id ? { ...item, status: 'in_progress' } : item
-              ))
-              setAnalysisOutfit({ ...outfit, status: 'in_progress' })
-            }}
-            onCompleteAnalysis={() => void completeAnalysis()}
-            onShowLibrary={() => setTab('library')}
-            addPhotoRequested={addPhotoRequested}
-            onAddPhotoRequestHandled={() => setAddPhotoRequested(false)}
-          />
-        )}
-        {tab === 'library' && (
-          <LibraryView
-            categories={categories}
-            setCategories={setCategories}
-            items={items}
-            setItems={setItems}
-            outfits={outfits}
-            onSelectStatus={(status) => { setSelectedStatus(status); setTab('outfits') }}
-          />
-        )}
-      </div>
-    </div>
+    )
+  }
+  return (
+    <UserApp
+      key={LOCAL_USER_ID}
+      userId={LOCAL_USER_ID}
+      menu={<DeviceMenu onSignIn={supabase ? () => setSigningIn(true) : undefined} />}
+    />
   )
 }
 
-function AuthenticatedApp() {
-  const [session, setSession] = useState<Session | null>(null)
-  const [loading, setLoading] = useState(true)
+function UserApp({ userId, menu }: { userId: string; menu: React.ReactNode }) {
   const [outfitsLoaded, setOutfitsLoaded] = useState(false)
   const { tab, setTab, selectedStatus, setSelectedStatus } = useAppNavigation()
   const [addPhotoRequested, setAddPhotoRequested] = useState(false)
@@ -1636,34 +1493,19 @@ function AuthenticatedApp() {
   const [items, setItems] = useState<Item[]>([])
   const [analysisOutfit, setAnalysisOutfit] = useState<Outfit | null>(null)
 
-  useEffect(() => {
-    if (!supabase) return
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session)
-      setLoading(false)
-    })
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession)
-      setLoading(false)
-    })
-    return () => data.subscription.unsubscribe()
-  }, [])
-
   const loadData = useCallback(async () => {
-    if (!supabase || !session) return
-    const userId = session.user.id
-    const { data: categoryData } = await supabase
+    const { data: categoryData } = await backend
       .from('categories')
       .select('*')
       .eq('user_id', userId)
       .order('sort_order', { ascending: true })
-    const { data: outfitData } = await supabase
+    const { data: outfitData } = await backend
       .from('outfits')
       .select('*')
       .eq('user_id', userId)
       .eq('archived', false)
       .order('sort_order', { ascending: true })
-    const { data: itemData } = await supabase
+    const { data: itemData } = await backend
       .from('items')
       .select('*')
       .eq('user_id', userId)
@@ -1673,11 +1515,11 @@ function AuthenticatedApp() {
     setOutfits((outfitData as Outfit[]) ?? [])
     setOutfitsLoaded(outfitData !== null)
     setItems((itemData as Item[]) ?? [])
-  }, [session])
+  }, [userId])
 
   useEffect(() => {
-    if (session) void loadData()
-  }, [session, loadData])
+    void loadData()
+  }, [loadData])
 
   async function openAnalysis(outfit: Outfit) {
     setOutfits((current) => current.map((item) =>
@@ -1689,16 +1531,13 @@ function AuthenticatedApp() {
   }
 
   async function completeAnalysis() {
-    if (!analysisOutfit || !supabase) return
-    await supabase.from('outfits').update({ status: 'analyzed' }).eq('id', analysisOutfit.id)
+    if (!analysisOutfit) return
+    await backend.from('outfits').update({ status: 'analyzed' }).eq('id', analysisOutfit.id)
     setOutfits((current) => current.map((item) => item.id === analysisOutfit.id ? { ...item, status: 'analyzed' } : item))
     setSelectedStatus('analyzed')
     setAnalysisOutfit(null)
     setTab('outfits')
   }
-
-  if (loading) return <div className="min-h-screen bg-[#f7f7f5]" />
-  if (!session) return <AuthScreen />
 
   return (
     <div className="min-h-screen bg-[#f7f7f5]">
@@ -1709,7 +1548,9 @@ function AuthenticatedApp() {
           setTab('outfits')
           setAddPhotoRequested(true)
         }}
-      />
+      >
+        {menu}
+      </AppHeader>
       <div className="mx-auto max-w-[1600px] px-3 py-5 md:px-6">
         {tab === 'outfits' && (
           <OutfitsView
@@ -1721,7 +1562,6 @@ function AuthenticatedApp() {
             analysisOutfit={analysisOutfit}
             categories={categories}
             setCategories={setCategories}
-            items={items}
             setItems={setItems}
             onOpen={(outfit) => void openAnalysis(outfit)}
             onCompleteAnalysis={() => void completeAnalysis()}
@@ -1736,7 +1576,6 @@ function AuthenticatedApp() {
             setCategories={setCategories}
             items={items}
             setItems={setItems}
-            outfits={outfits}
             onSelectStatus={(status) => { setSelectedStatus(status); setTab('outfits') }}
           />
         )}
