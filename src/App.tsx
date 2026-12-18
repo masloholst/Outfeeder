@@ -28,6 +28,7 @@ import { createSignedUrl } from './lib/storage'
 import CategoryPicker from './components/CategoryPicker'
 import CategoryIcon from './components/CategoryIcon'
 import DeleteCategoryDialog from './components/DeleteCategoryDialog'
+import IconPicker from './components/IconPicker'
 import type { Category, Item, Outfit, OutfitStatus } from './types'
 
 type Tab = 'outfits' | 'library'
@@ -92,7 +93,7 @@ function AuthScreen() {
       options: { emailRedirectTo: new URL(import.meta.env.BASE_URL, window.location.origin).toString() },
     })
     setBusy(false)
-    setMessage(error ? error.message : 'Ссылка для входа отправлена на почту.')
+    setMessage(error ? error.message : 'Sign-in link sent. Check your email.')
   }
 
   return (
@@ -108,7 +109,7 @@ function AuthScreen() {
           className="mt-2 w-full rounded-none border-x-0 border-t-0 border-b border-neutral-400 bg-transparent px-0 py-3 outline-none focus:border-neutral-900"
         />
         <button disabled={busy} className="mt-6 w-full border border-neutral-900 px-4 py-3 text-sm hover:bg-neutral-900 hover:text-white disabled:opacity-50">
-          {busy ? 'Отправляем…' : 'Войти по ссылке'}
+          {busy ? 'Sending…' : 'Email me a sign-in link'}
         </button>
         {message && <p className="mt-4 text-sm text-neutral-600">{message}</p>}
       </form>
@@ -150,8 +151,8 @@ function SortableOutfitCard({ outfit, onOpen, onDelete, onStartProcessing }: {
       <div className="absolute right-2 top-2 flex flex-col gap-1 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
         <button
           type="button"
-          aria-label="Удалить аутфит"
-          title="Удалить"
+          aria-label="Delete outfit"
+          title="Delete"
           onClick={(event) => { event.stopPropagation(); onDelete() }}
           className="rounded-full bg-white/95 p-2 shadow-sm"
         >
@@ -160,8 +161,8 @@ function SortableOutfitCard({ outfit, onOpen, onDelete, onStartProcessing }: {
         {outfit.status === 'outfits' && (
           <button
             type="button"
-            aria-label="Переместить в обработку"
-            title="В обработку"
+            aria-label="Move to In progress"
+            title="Move to In progress"
             onClick={(event) => { event.stopPropagation(); onStartProcessing() }}
             className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500 text-white shadow-md transition hover:scale-105 hover:bg-emerald-600"
           >
@@ -190,7 +191,7 @@ function EmptyAnalysisHint() {
       >
         <path d="M8 79V1M1 9l7-8 7 8" />
       </svg>
-      <p className="pb-6 text-sm">Выберите аутфит, чтобы начать разбор</p>
+      <p className="pb-6 text-sm">Choose an outfit to start analyzing</p>
     </div>
   )
 }
@@ -406,7 +407,7 @@ function OutfitsView({
         .update({ status: 'in_progress' })
         .eq('id', outfit.id)
       if (error) {
-        setStatusError('Не удалось переместить аутфит в обработку. Попробуйте ещё раз.')
+        setStatusError('Couldn’t move the outfit to In progress. Please try again.')
         return
       }
     }
@@ -502,7 +503,7 @@ function OutfitsView({
       />
       {uploadErrors.length > 0 && (
         <div className="mb-4 border-y border-red-200 py-3 text-sm text-red-700">
-          Не удалось загрузить {uploadErrors.length} файл(ов).
+          Couldn’t upload {uploadErrors.length} {uploadErrors.length === 1 ? 'file' : 'files'}.
           <button
             type="button"
             className="ml-3 underline"
@@ -512,7 +513,7 @@ function OutfitsView({
               await handleFiles(errors.map((entry) => entry.file))
             }}
           >
-            Повторить
+            Retry
           </button>
         </div>
       )}
@@ -529,8 +530,8 @@ function OutfitsView({
               {status.status === 'outfits' && (
                 <button
                   type="button"
-                  aria-label="Добавить фото в Outfits"
-                  title="Добавить фото в Outfits"
+                  aria-label="Add photos to Outfits"
+                  title="Add photos to Outfits"
                   onClick={() => {
                     setSelectedStatus('outfits')
                     fileInput.current?.click()
@@ -597,9 +598,10 @@ function sortByOutfitOrder(items: Item[]) {
   )
 }
 
-function SortableSavedItem({ item, category, onDelete }: {
+function SortableSavedItem({ item, category, onUpdateIcon, onDelete }: {
   item: Item
   category?: Category
+  onUpdateIcon: (category: Category, iconKey: string | null) => void
   onDelete: () => void
 }) {
   const {
@@ -623,7 +625,7 @@ function SortableSavedItem({ item, category, onDelete }: {
           ref={setActivatorNodeRef}
           {...attributes}
           {...listeners}
-          aria-label={`Переместить вещь${category ? `: ${category.name}` : ''}`}
+          aria-label={`Move item${category ? `: ${category.name}` : ''}`}
           className={`group relative flex h-full max-w-full select-none items-center [-webkit-touch-callout:none] ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
@@ -637,8 +639,8 @@ function SortableSavedItem({ item, category, onDelete }: {
           <button
             type="button"
             onClick={onDelete}
-            aria-label="Удалить вещь"
-            title="Удалить"
+            aria-label="Delete item"
+            title="Delete"
             className="absolute right-[6px] top-[6px] flex h-[26px] w-[26px] items-center justify-center rounded-full bg-white/80 text-neutral-500 shadow-sm transition hover:bg-white hover:text-red-600"
           >
             <Trash2 size={14} strokeWidth={1.6} />
@@ -646,10 +648,16 @@ function SortableSavedItem({ item, category, onDelete }: {
         </div>
       </div>
       {category && (
-        <p className="mt-2 flex items-center justify-center gap-2.5 text-xl text-neutral-700">
-          <CategoryIcon iconKey={category.icon_key} className="h-12 w-12 shrink-0" />
+        <div className="mt-2 flex items-center justify-center gap-2.5 text-xl text-neutral-700">
+          <IconPicker
+            iconKey={category.icon_key}
+            label={category.name}
+            iconClassName="h-12 w-12 shrink-0"
+            buttonClassName="h-12 w-12 shrink-0"
+            onSelect={(iconKey) => onUpdateIcon(category, iconKey)}
+          />
           {category.name}
-        </p>
+        </div>
       )}
     </div>
   )
@@ -841,7 +849,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
       setCropError(null)
     } catch (error) {
       console.error('Could not create outfit crop', error)
-      setCropError('Не удалось создать вырезку. Попробуйте выделить область ещё раз.')
+      setCropError('Couldn’t crop the image. Please select the area again.')
     } finally {
       selectionRef.current = null
       setSelection(null)
@@ -875,7 +883,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
     setPending((current) => current.map((item) => item.id === crop.id ? { ...item, saving: true, error: undefined } : item))
     try {
       const { data: { user } } = await supabase.auth.getUser()
-      if (!user) throw new Error('Нет сессии')
+      if (!user) throw new Error('You’re not signed in')
       const id = crypto.randomUUID()
       const path = `${user.id}/${id}.jpg`
       const upload = await supabase.storage.from('item-crops').upload(path, crop.blob, {
@@ -907,7 +915,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
         : [...current, data as Item])
       setPending((current) => current.filter((item) => item.id !== crop.id))
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Ошибка загрузки'
+      const message = error instanceof Error ? error.message : 'Upload failed'
       setPending((current) => current.map((item) =>
         item.id === crop.id ? { ...item, categoryId: undefined, saving: false, error: message } : item
       ))
@@ -917,7 +925,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
   async function createCategory(name: string, iconKey: string | null): Promise<boolean> {
     const normalizedName = name.trim().toLocaleLowerCase()
     if (!normalizedName || categories.some((category) => category.name.trim().toLocaleLowerCase() === normalizedName)) {
-      setCategoryError('Введите уникальное название категории.')
+      setCategoryError('Enter a unique category name.')
       return false
     }
 
@@ -935,7 +943,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
         }
       } else {
         const { data: { user } } = await supabase.auth.getUser()
-        if (!user) throw new Error('Нет сессии')
+        if (!user) throw new Error('You’re not signed in')
         const { data, error } = await supabase
           .from('categories')
           .insert({ user_id: user.id, name, sort_order: 0, icon_key: iconKey })
@@ -946,7 +954,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
       }
     } catch (error) {
       console.error('Could not create category', error)
-      setCategoryError('Не удалось создать категорию.')
+      setCategoryError('Couldn’t create the category.')
       return false
     }
 
@@ -963,7 +971,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
         if (results.some((result) => result.error)) throw new Error('Category order update failed')
       } catch (error) {
         console.error('Could not shift categories after creation', error)
-        setCategoryError('Категория создана, но порядок не удалось полностью сохранить.')
+        setCategoryError('Category created, but the order couldn’t be fully saved.')
       }
     }
     return true
@@ -978,11 +986,11 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
       const results = await Promise.all(reordered.map((category) =>
         supabase!.from('categories').update({ sort_order: category.sort_order }).eq('id', category.id)
       ))
-      if (results.some((result) => result.error)) throw new Error('Не удалось сохранить порядок категорий.')
+      if (results.some((result) => result.error)) throw new Error('Couldn’t save the category order.')
     } catch (error) {
       console.error('Could not save category order', error)
       setCategories(previous)
-      setCategoryError('Не удалось сохранить порядок категорий.')
+      setCategoryError('Couldn’t save the category order.')
     }
   }
 
@@ -1003,7 +1011,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
       setCategories((current) => current.map((entry) =>
         entry.id === category.id ? { ...entry, icon_key: category.icon_key } : entry
       ))
-      setCategoryError('Не удалось сохранить иконку категории.')
+      setCategoryError('Couldn’t save the category icon.')
     }
   }
 
@@ -1029,7 +1037,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
     if (failed) {
       console.error('Could not save item order', failed.error)
       applyOutfitOrder(previous)
-      setItemOrderError('Не удалось сохранить порядок вещей.')
+      setItemOrderError('Couldn’t save the item order.')
     }
   }
 
@@ -1076,8 +1084,8 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
           <button
             type="button"
             onClick={() => setPending((current) => current.filter((item) => item.id !== crop.id))}
-            aria-label="Удалить вырезку"
-            title="Удалить"
+            aria-label="Delete crop"
+            title="Delete"
             className="absolute right-[6px] top-[6px] flex h-[26px] w-[26px] items-center justify-center rounded-full bg-white/80 text-neutral-500 shadow-sm transition hover:bg-white hover:text-red-600"
           >
             <Trash2 size={14} strokeWidth={1.6} />
@@ -1097,8 +1105,8 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
         <button
           type="button"
           onClick={onComplete}
-          aria-label="Завершить разбор"
-          title="Завершить разбор"
+          aria-label="Finish analysis"
+          title="Finish analysis"
           className="flex h-8 w-8 items-center justify-center rounded-full text-emerald-700 hover:bg-emerald-50"
         >
           <Check size={18} />
@@ -1168,6 +1176,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
                       key={item.id}
                       item={item}
                       category={categories.find((entry) => entry.id === item.category_id)}
+                      onUpdateIcon={(category, iconKey) => void updateCategoryIcon(category, iconKey)}
                       onDelete={() => void deleteSavedItem(item)}
                     />
                   ))}
@@ -1220,7 +1229,7 @@ function SortableLibraryItem({ item, expanded, onExpand, onDelete, categoryName,
         <div className="absolute bottom-2 right-2 flex gap-1 opacity-0 transition group-hover:opacity-100">
           <button
             type="button"
-            aria-label={expanded ? 'Свернуть исходный аутфит' : 'Развернуть исходный аутфит'}
+            aria-label={expanded ? 'Collapse source outfit' : 'Expand source outfit'}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => { e.stopPropagation(); onExpand() }}
             className="rounded-full bg-white p-2"
@@ -1229,7 +1238,7 @@ function SortableLibraryItem({ item, expanded, onExpand, onDelete, categoryName,
           </button>
           <button
             type="button"
-            aria-label="Удалить вещь"
+            aria-label="Delete item"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => { e.stopPropagation(); onDelete() }}
             className="rounded-full bg-white p-2"
@@ -1240,7 +1249,7 @@ function SortableLibraryItem({ item, expanded, onExpand, onDelete, categoryName,
       </div>
       {expanded && outfitPath && (
         <div className="mt-1">
-          <SignedImage path={outfitPath} bucket="outfits" alt="Исходный аутфит" className="block max-h-96 w-full object-contain" />
+          <SignedImage path={outfitPath} bucket="outfits" alt="Source outfit" className="block max-h-96 w-full object-contain" />
         </div>
       )}
     </article>
@@ -1274,8 +1283,8 @@ function SortableLibraryCategory({ category, count, onDelete, children }: {
           <button
             ref={setActivatorNodeRef}
             type="button"
-            aria-label={`Переместить категорию ${category.name}`}
-            title="Перетащить категорию"
+            aria-label={`Move category ${category.name}`}
+            title="Drag to reorder category"
             className="touch-none cursor-grab text-neutral-400 hover:text-neutral-700 active:cursor-grabbing"
             {...attributes}
             {...listeners}
@@ -1289,8 +1298,8 @@ function SortableLibraryCategory({ category, count, onDelete, children }: {
           <button
             type="button"
             onClick={onDelete}
-            aria-label={`Удалить категорию ${category.name}`}
-            title="Удалить категорию"
+            aria-label={`Delete category ${category.name}`}
+            title="Delete category"
             className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-400 transition hover:bg-neutral-200 hover:text-red-600"
           >
             <Trash2 size={15} strokeWidth={1.6} />
@@ -1350,7 +1359,7 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
         if (categoryError) throw categoryError
       } catch (error) {
         console.error('Could not delete category', error)
-        return 'Не удалось полностью удалить категорию. Попробуйте ещё раз.'
+        return 'Couldn’t fully delete the category. Please try again.'
       }
     } else {
       items
@@ -1383,7 +1392,7 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
         ))
         if (results.some((result) => result.error)) {
           setCategories(categories)
-          setOrderError('Не удалось сохранить порядок категорий.')
+          setOrderError('Couldn’t save the category order.')
         }
       }
       return
@@ -1440,8 +1449,8 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
             {status === 'outfits' && (
               <button
                 type="button"
-                aria-label="Добавить фото в Outfits"
-                title="Добавить фото в Outfits"
+                aria-label="Add photos to Outfits"
+                title="Add photos to Outfits"
                 onClick={onAddPhoto}
                 className="mb-1 flex h-6 w-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-200 hover:text-neutral-900"
               >

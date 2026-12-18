@@ -87,20 +87,32 @@ function SortableCategoryCell({ category, selected, selectionDisabled, draggedRe
   )
 }
 
-function NewCategoryCell({ categories, onCreate }: {
+function NewCategoryCell({ categories, onCreate, onUpdateIcon }: {
   categories: Category[]
   onCreate: (name: string, iconKey: string | null) => Promise<boolean>
+  onUpdateIcon: (category: Category, iconKey: string | null) => void
 }) {
   const [name, setName] = useState('')
   const [iconKey, setIconKey] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const normalizedName = name.trim().toLocaleLowerCase()
-  const duplicate = categories.some((category) => category.name.trim().toLocaleLowerCase() === normalizedName)
-  const canCreate = Boolean(normalizedName) && !duplicate && !saving
+  const existing = categories.find((category) => category.name.trim().toLocaleLowerCase() === normalizedName)
+  const canSubmit = Boolean(normalizedName) && (!existing || iconKey !== null) && !saving
+  const submitLabel = !existing
+    ? 'Create category'
+    : iconKey
+      ? `Change icon of “${existing.name}”`
+      : 'Category already exists'
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!canCreate) return
+    if (!canSubmit) return
+    if (existing) {
+      onUpdateIcon(existing, iconKey)
+      setName('')
+      setIconKey(null)
+      return
+    }
     setSaving(true)
     try {
       if (await onCreate(name.trim(), iconKey)) {
@@ -115,30 +127,39 @@ function NewCategoryCell({ categories, onCreate }: {
   return (
     <form
       onSubmit={(event) => void submit(event)}
-      className="relative flex h-[66px] min-w-0 flex-col items-center justify-center rounded-[4px] border border-neutral-200 bg-white px-1 text-center"
+      className={`relative flex h-[66px] min-w-0 flex-col items-center justify-center rounded-[4px] border bg-white px-1 text-center ${existing ? 'border-red-300' : 'border-neutral-200'}`}
     >
+      {existing && (
+        <p
+          role="status"
+          className="pointer-events-none absolute bottom-full left-0 z-20 mb-1 w-max max-w-[calc(100vw-2rem)] rounded-[4px] border border-red-200 bg-white px-2 py-0.5 text-xs text-red-700 shadow-sm"
+        >
+          This category already exists{iconKey ? '. Click the check mark to change its icon' : ''}
+        </p>
+      )}
       <IconPicker
         iconKey={iconKey}
-        label="новой категории"
+        label="new category"
         iconClassName="h-7 w-7"
         onSelect={setIconKey}
       />
       <input
         value={name}
         onChange={(event) => setName(event.target.value)}
-        aria-label="Название новой категории"
+        aria-label="New category name"
         placeholder="+ New"
         autoComplete="off"
         style={{ fontSize: '11px', lineHeight: '13px' }}
         className="mt-0.5 w-full border-none bg-transparent p-0 text-center text-[11px] leading-[13px] outline-none placeholder:text-neutral-500"
+        aria-invalid={Boolean(existing)}
       />
       <button
         type="submit"
-        disabled={!canCreate}
-        aria-label="Создать категорию"
-        title={duplicate ? 'Категория уже существует' : 'Создать категорию'}
+        disabled={!canSubmit}
+        aria-label={submitLabel}
+        title={submitLabel}
         className={`absolute right-1 top-1 flex h-[14px] w-[14px] items-center justify-center rounded-full transition ${
-          canCreate ? 'text-emerald-600 hover:bg-emerald-50' : 'text-neutral-300'
+          canSubmit ? 'text-emerald-600 hover:bg-emerald-50' : 'text-neutral-300'
         }`}
       >
         <Check size={13} strokeWidth={2} />
@@ -202,7 +223,7 @@ export default function CategoryPicker({ categories, selectedCategoryId, selecti
       }}
     >
       <div className="grid w-full grid-cols-4 gap-1 lg:grid-cols-5">
-        <NewCategoryCell categories={categories} onCreate={onCreate} />
+        <NewCategoryCell categories={categories} onCreate={onCreate} onUpdateIcon={onUpdateIcon} />
         <SortableContext items={orderedCategories.map((category) => category.id)} strategy={rectSortingStrategy}>
           {orderedCategories.map((category) => (
             <SortableCategoryCell
