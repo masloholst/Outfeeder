@@ -15,6 +15,7 @@ export interface Category {
   user_id: string
   name: string
   sort_order: number
+  icon_key?: string | null
 }
 
 export interface Item {

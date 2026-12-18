@@ -20,14 +20,9 @@ import { CSS } from '@dnd-kit/utilities'
 import { ArrowRight, Check, GripVertical, ImagePlus, Plus, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import { createSignedUrl } from './lib/storage'
+import CategoryPicker from './components/CategoryPicker'
+import CategoryIcon from './components/CategoryIcon'
 import type { Category, Item, Outfit, OutfitStatus } from './types'
-
-const LEGACY_PRESET_CATEGORIES = [
-  'Майки', 'топы', 'футболки', 'лонги', 'рубашки', 'кимоно', 'кофты',
-  'пиджаки', 'куртки', 'платья', 'шорты', 'юбки', 'джинсы', 'брюки',
-  'сапоги', 'кроссовки', 'туфли', 'кепи', 'очки', 'украшения', 'корсеты',
-  'сумки', 'пояса', 'подвески', 'платки', 'носочки',
-]
 
 type Tab = 'outfits' | 'library'
 
@@ -555,8 +550,6 @@ interface PendingCrop {
   saving?: boolean
   error?: string
   saved?: boolean
-  creatingCategory?: boolean
-  categoryName?: string
 }
 
 function AnalysisView({ outfit, categories, setCategories, items, setItems, onComplete }: {
@@ -583,6 +576,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
   const [pending, setPending] = useState<PendingCrop[]>([])
   const [saved, setSaved] = useState<Item[]>([])
   const [cropError, setCropError] = useState<string | null>(null)
+  const [categoryError, setCategoryError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!supabase) {
@@ -812,49 +806,96 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
     }
   }
 
-  async function addCategoryForCrop(e: React.FormEvent, crop: PendingCrop) {
-    e.preventDefault()
-    const name = crop.categoryName?.trim()
-    if (!name) return
-    const existing = categories.find((category) => category.name.toLocaleLowerCase() === name.toLocaleLowerCase())
-    if (existing) {
-      setPending((current) => current.map((item) =>
-        item.id === crop.id ? { ...item, categoryId: existing.id, creatingCategory: false } : item
-      ))
-      await savePending(crop, existing.id)
-      return
+  async function createCategory(name: string, iconKey: string | null): Promise<boolean> {
+    const normalizedName = name.trim().toLocaleLowerCase()
+    if (!normalizedName || categories.some((category) => category.name.trim().toLocaleLowerCase() === normalizedName)) {
+      setCategoryError('Введите уникальное название категории.')
+      return false
     }
 
-    setPending((current) => current.map((item) => item.id === crop.id ? { ...item, saving: true, error: undefined } : item))
+    setCategoryError(null)
+    const orderedCategories = [...categories].sort((a, b) => a.sort_order - b.sort_order)
+    let category: Category
     try {
-      let category: Category
       if (!supabase) {
         category = {
           id: `demo-category-${crypto.randomUUID()}`,
           user_id: 'demo',
           name,
-          sort_order: categories.length,
+          sort_order: 0,
+          icon_key: iconKey,
         }
       } else {
         const { data: { user } } = await supabase.auth.getUser()
         if (!user) throw new Error('Нет сессии')
         const { data, error } = await supabase
           .from('categories')
-          .insert({ user_id: user.id, name, sort_order: categories.length })
+          .insert({ user_id: user.id, name, sort_order: 0, icon_key: iconKey })
           .select()
           .single()
         if (error) throw error
         category = data as Category
       }
-      setCategories((current) => [...current, category])
-      const cropWithCategory = { ...crop, categoryId: category.id, creatingCategory: false }
-      setPending((current) => current.map((item) => item.id === crop.id ? cropWithCategory : item))
-      await savePending(cropWithCategory, category.id)
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Не удалось создать категорию'
-      setPending((current) => current.map((item) =>
-        item.id === crop.id ? { ...item, saving: false, error: message } : item
+      console.error('Could not create category', error)
+      setCategoryError('Не удалось создать категорию.')
+      return false
+    }
+
+    const nextCategories = [
+      category,
+      ...orderedCategories.map((entry, index) => ({ ...entry, sort_order: index + 1 })),
+    ]
+    setCategories(nextCategories)
+    if (supabase) {
+      try {
+        const results = await Promise.all(nextCategories.slice(1).map((entry) =>
+          supabase!.from('categories').update({ sort_order: entry.sort_order }).eq('id', entry.id)
+        ))
+        if (results.some((result) => result.error)) throw new Error('Category order update failed')
+      } catch (error) {
+        console.error('Could not shift categories after creation', error)
+        setCategoryError('Категория создана, но порядок не удалось полностью сохранить.')
+      }
+    }
+    return true
+  }
+
+  async function reorderCategories(reordered: Category[]) {
+    const previous = [...categories].sort((a, b) => a.sort_order - b.sort_order)
+    setCategories(reordered)
+    setCategoryError(null)
+    if (!supabase) return
+    try {
+      const results = await Promise.all(reordered.map((category) =>
+        supabase!.from('categories').update({ sort_order: category.sort_order }).eq('id', category.id)
       ))
+      if (results.some((result) => result.error)) throw new Error('Не удалось сохранить порядок категорий.')
+    } catch (error) {
+      console.error('Could not save category order', error)
+      setCategories(previous)
+      setCategoryError('Не удалось сохранить порядок категорий.')
+    }
+  }
+
+  async function updateCategoryIcon(category: Category, iconKey: string | null) {
+    setCategories((current) => current.map((entry) =>
+      entry.id === category.id ? { ...entry, icon_key: iconKey } : entry
+    ))
+    setCategoryError(null)
+    if (!supabase) return
+    try {
+      const { error } = await supabase
+        .from('categories')
+        .update({ icon_key: iconKey })
+        .eq('id', category.id)
+      if (error) throw error
+    } catch (error) {
+      console.error('Could not save category icon', error)
+      setCategories((current) => current.map((entry) =>
+        entry.id === category.id ? { ...entry, icon_key: category.icon_key } : entry
+      ))
+      setCategoryError('Не удалось сохранить иконку категории.')
     }
   }
 
@@ -871,75 +912,44 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
     setItems((current) => current.filter((entry) => entry.id !== item.id))
   }
 
-  function renderCategoryChoices(crop: PendingCrop, prominent: boolean) {
-    const chipClass = prominent
-      ? 'rounded-full border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-700 transition hover:border-neutral-500 hover:bg-neutral-50 disabled:opacity-50'
-      : 'rounded-full border border-neutral-200 bg-white px-2.5 py-1 text-xs text-neutral-700 transition hover:border-neutral-500 hover:bg-neutral-50 disabled:opacity-50'
+  function renderCategoryChoices(crop: PendingCrop) {
     return (
-      <div className={prominent
-        ? 'flex h-48 min-w-0 flex-1 content-start flex-wrap gap-2 overflow-y-auto rounded-lg bg-neutral-50 p-2'
-        : 'mt-2 flex flex-wrap gap-1.5'
-      }>
-        <button
-          type="button"
-          disabled={crop.saving}
-          onClick={() => setPending((current) => current.map((item) =>
-            item.id === crop.id
-              ? { ...item, categoryId: undefined, creatingCategory: true, categoryName: '' }
-              : item
-          ))}
-          className={`${chipClass} border-dashed`}
-        >
-          + Создать
-        </button>
-        {categories.map((category) => (
-          <button
-            key={category.id}
-            type="button"
-            disabled={crop.saving}
-            onClick={() => {
-              const selectedCrop = { ...crop, categoryId: category.id, creatingCategory: false }
-              setPending((current) => current.map((item) => item.id === crop.id ? selectedCrop : item))
-              void savePending(selectedCrop, category.id)
-            }}
-            className={chipClass}
-          >
-            {category.name}
-          </button>
-        ))}
-      </div>
+      <CategoryPicker
+        categories={categories}
+        selectedCategoryId={crop.categoryId}
+        selectionDisabled={Boolean(crop.saving)}
+        onReorder={(reordered) => void reorderCategories(reordered)}
+        onCreate={createCategory}
+        onUpdateIcon={(category, iconKey) => void updateCategoryIcon(category, iconKey)}
+        onSelect={(category) => {
+          const selectedCrop = { ...crop, categoryId: category.id }
+          setPending((current) => current.map((item) => item.id === crop.id ? selectedCrop : item))
+          void savePending(selectedCrop, category.id)
+        }}
+      />
     )
   }
 
   function renderPendingForm(crop: PendingCrop) {
+    return crop.error ? <div role="alert" className="mt-2 text-xs text-red-700">{crop.error}</div> : null
+  }
+
+  function renderCropPreview(crop: PendingCrop) {
     return (
-      <>
-        {crop.creatingCategory && (
-          <form onSubmit={(event) => void addCategoryForCrop(event, crop)} className="mt-2 flex border-b border-neutral-300">
-            <input
-              autoFocus
-              required
-              value={crop.categoryName ?? ''}
-              onChange={(event) => setPending((current) => current.map((item) =>
-                item.id === crop.id ? { ...item, categoryName: event.target.value } : item
-              ))}
-              aria-label="Название категории"
-              placeholder="Название"
-              className="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none"
-            />
-            <button
-              type="submit"
-              disabled={crop.saving || !crop.categoryName?.trim()}
-              aria-label="Создать категорию"
-              title="Создать категорию"
-              className="px-2 text-neutral-600 hover:text-neutral-900 disabled:opacity-40"
-            >
-              <Plus size={16} />
-            </button>
-          </form>
-        )}
-        {crop.error && <div className="mt-2 text-xs text-red-700">{crop.error}</div>}
-      </>
+      <div className="flex h-48 w-full shrink-0 items-center justify-center sm:w-[220px]">
+        <div className="group relative flex h-full max-w-full items-center">
+          <img src={crop.preview} alt="" className="block h-full max-w-full rounded-lg object-contain" />
+          <button
+            type="button"
+            onClick={() => setPending((current) => current.filter((item) => item.id !== crop.id))}
+            aria-label="Удалить вырезку"
+            title="Удалить"
+            className="absolute right-[6px] top-[6px] flex h-[26px] w-[26px] items-center justify-center rounded-full bg-white/80 text-neutral-500 shadow-sm transition hover:bg-white hover:text-red-600"
+          >
+            <Trash2 size={14} strokeWidth={1.6} />
+          </button>
+        </div>
+      </div>
     )
   }
 
@@ -947,7 +957,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
   const otherPendingCrops = pending.slice(0, -1).reverse()
 
   return (
-    <main className="flex h-[calc(100vh-190px)] min-h-[420px] flex-col bg-[#f7f7f5]">
+    <main className="flex min-h-[calc(100vh-190px)] flex-col bg-[#f7f7f5]">
       <header className="flex h-12 shrink-0 items-center justify-end border-y border-neutral-200 px-3">
         <button
           type="button"
@@ -959,10 +969,10 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
           <Check size={18} />
         </button>
       </header>
-      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(220px,1fr)_minmax(0,1fr)] md:grid-cols-[minmax(0,1.1fr)_minmax(280px,.9fr)] md:grid-rows-1">
+      <div className="grid flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(700px,1fr)]">
         <div
           ref={imagePanelRef}
-          className="relative flex min-h-0 min-w-0 touch-none items-center justify-center overflow-hidden border-b border-neutral-200 md:border-b-0 md:border-r"
+          className="relative flex h-[42vh] min-h-[220px] min-w-0 touch-none items-center justify-center overflow-hidden border-b border-neutral-200 lg:h-[calc(100vh-240px)] lg:min-h-[320px] lg:border-b-0 lg:border-r"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -988,63 +998,58 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
             />
           )}
         </div>
-        <aside className="min-h-0 overflow-y-auto p-4">
+        <aside className="min-w-0 p-4">
           {cropError && <p role="alert" className="text-sm text-red-700">{cropError}</p>}
+          {categoryError && <p role="alert" className="mb-2 text-xs text-red-700">{categoryError}</p>}
           {featuredCrop && (
             <div className="mb-4 border-b border-neutral-200 pb-4">
-              <div className="flex gap-3">
-                <div className="group relative flex h-48 w-[42%] min-w-[120px] shrink-0 items-center justify-center">
-                  <img src={featuredCrop.preview} alt="" className="max-h-full max-w-full rounded-lg object-contain" />
-                  <button
-                    type="button"
-                    onClick={() => setPending((current) => current.filter((item) => item.id !== featuredCrop.id))}
-                    aria-label="Удалить вырезку"
-                    title="Удалить"
-                    className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-neutral-500 shadow-sm transition hover:bg-white hover:text-red-600"
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-                {renderCategoryChoices(featuredCrop, true)}
-                </div>
+              <div className="flex flex-col items-start gap-4 sm:flex-row">
+                {renderCropPreview(featuredCrop)}
+                <div className="w-full min-w-0 flex-1">{renderCategoryChoices(featuredCrop)}</div>
+              </div>
               {renderPendingForm(featuredCrop)}
             </div>
           )}
-          {(otherPendingCrops.length > 0 || saved.length > 0) && (
+          {otherPendingCrops.map((crop) => (
+            <div key={crop.id} className="mb-4 border-b border-neutral-200 pb-4">
+              <div className="flex flex-col items-start gap-4 sm:flex-row">
+                {renderCropPreview(crop)}
+                <div className="w-full min-w-0 flex-1">{renderCategoryChoices(crop)}</div>
+              </div>
+              {renderPendingForm(crop)}
+            </div>
+          ))}
+          {saved.length > 0 && (
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-              {otherPendingCrops.map((crop) => (
-                <div key={crop.id} className="min-w-0">
-                  <div className="group relative">
-                    <img src={crop.preview} alt="" className="h-48 w-full rounded-lg object-contain" />
-                    <button
-                      type="button"
-                      onClick={() => setPending((current) => current.filter((item) => item.id !== crop.id))}
-                      aria-label="Удалить вырезку"
-                      title="Удалить"
-                      className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-neutral-500 shadow-sm transition hover:bg-white hover:text-red-600"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
-                  {renderCategoryChoices(crop, false)}
-                  {renderPendingForm(crop)}
-                </div>
-              ))}
               {[...saved].reverse().map((item) => {
-                const categoryName = categories.find((category) => category.id === item.category_id)?.name
+                const category = categories.find((entry) => entry.id === item.category_id)
                 return (
-                  <div key={item.id} className="relative min-w-0">
-                    <SignedImage path={item.image_path} bucket="item-crops" alt="" className="h-48 w-full rounded-lg object-contain" />
-                    <button
-                      type="button"
-                      onClick={() => void deleteSavedItem(item)}
-                      aria-label="Удалить вещь"
-                      title="Удалить"
-                      className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-neutral-500 shadow-sm transition hover:bg-white hover:text-red-600"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                    {categoryName && <p className="mt-2 text-sm text-neutral-700">{categoryName}</p>}
+                  <div key={item.id} className="min-w-0">
+                    <div className="flex h-48 w-full items-center justify-center">
+                      <div className="group relative flex h-full max-w-full items-center">
+                        <SignedImage
+                          path={item.image_path}
+                          bucket="item-crops"
+                          alt=""
+                          className="block h-48 w-auto max-w-full rounded-lg object-contain"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void deleteSavedItem(item)}
+                          aria-label="Удалить вещь"
+                          title="Удалить"
+                          className="absolute right-[6px] top-[6px] flex h-[26px] w-[26px] items-center justify-center rounded-full bg-white/80 text-neutral-500 shadow-sm transition hover:bg-white hover:text-red-600"
+                        >
+                          <Trash2 size={14} strokeWidth={1.6} />
+                        </button>
+                      </div>
+                    </div>
+                    {category && (
+                      <p className="mt-2 flex items-center gap-1.5 text-sm text-neutral-700">
+                        <CategoryIcon iconKey={category.icon_key} className="h-4 w-4" />
+                        {category.name}
+                      </p>
+                    )}
                   </div>
                 )
               })}
@@ -1156,6 +1161,7 @@ function SortableLibraryCategory({ category, count, children }: {
           >
             <GripVertical size={16} />
           </button>
+          <CategoryIcon iconKey={category.icon_key} className="h-5 w-5" />
           <h2 className="text-sm font-medium">{category.name}</h2>
         </div>
         <span className="text-xs text-neutral-400">{count}</span>
@@ -1411,7 +1417,7 @@ function AuthenticatedApp() {
   const loadData = useCallback(async () => {
     if (!supabase || !session) return
     const userId = session.user.id
-    const { data: categoryData, error: categoryError } = await supabase
+    const { data: categoryData } = await supabase
       .from('categories')
       .select('*')
       .eq('user_id', userId)
@@ -1422,38 +1428,13 @@ function AuthenticatedApp() {
       .eq('user_id', userId)
       .eq('archived', false)
       .order('sort_order', { ascending: true })
-    const { data: itemData, error: itemError } = await supabase
+    const { data: itemData } = await supabase
       .from('items')
       .select('*')
       .eq('user_id', userId)
       .order('sort_order', { ascending: true })
 
-    let nextCategories = (categoryData as Category[]) ?? []
-    if (!categoryError && !itemError && itemData) {
-      const presetIds = new Set(
-        nextCategories
-          .filter((category) => LEGACY_PRESET_CATEGORIES.includes(category.name))
-          .map((category) => category.id),
-      )
-      const usedPresetIds = new Set(
-        (itemData as Item[])
-          .map((item) => item.category_id)
-          .filter((categoryId) => presetIds.has(categoryId)),
-      )
-      const unusedPresetIds = [...presetIds].filter((categoryId) => !usedPresetIds.has(categoryId))
-      if (unusedPresetIds.length > 0) {
-        const { error } = await supabase
-          .from('categories')
-          .delete()
-          .eq('user_id', userId)
-          .in('id', unusedPresetIds)
-        if (!error) {
-          nextCategories = nextCategories.filter((category) => !unusedPresetIds.includes(category.id))
-        }
-      }
-    }
-
-    setCategories(nextCategories)
+    setCategories((categoryData as Category[]) ?? [])
     setOutfits((outfitData as Outfit[]) ?? [])
     setItems((itemData as Item[]) ?? [])
   }, [session])
