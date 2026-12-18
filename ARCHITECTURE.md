@@ -43,6 +43,7 @@ supabase/migrations/
   001_initial.sql              таблицы, buckets, RLS
   002_category_icons.sql       categories.icon_key
   003_custom_category_icons.sql  перевод старых icon_key на новый набор
+  004_item_outfit_order.sql    items.outfit_sort_order
 ```
 
 Без переменных `VITE_SUPABASE_*` приложение работает в demo-режиме: данные только в памяти вкладки.
@@ -63,7 +64,7 @@ outfits 1:N items
 Основные поля:
 
 - `outfits`: `id`, `user_id`, `image_path`, `status`, `sort_order`, `created_at`;
-- `items`: `id`, `user_id`, `source_outfit_id`, `category_id`, `image_path`, `sort_order`, `created_at`;
+- `items`: `id`, `user_id`, `source_outfit_id`, `category_id`, `image_path`, `sort_order` (порядок в категории), `outfit_sort_order` (порядок внутри аутфита в разборе), `created_at`;
 - `categories`: `id`, `user_id`, `name`, `sort_order`, `icon_key` (ключ иконки из `categoryIcons.ts`; устаревшие ключи разрешаются через `resolveCategoryIconId`).
 
 `outfits.status`: `outfits | in_progress | analyzed`. Над доской находится переключатель этих трёх статусов; одновременно отображаются только карточки выбранного статуса. Перетаскивание карточки на другую вкладку меняет статус. Разбор выбранного аутфита встраивается прямо во вкладку `In progress`, сохраняя статусные вкладки на экране. Идентификаторы и связи должны сохраняться при миграции. Поле `archived` используется для сокрытия исходника из доски, пока с ним связаны вещи.

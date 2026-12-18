@@ -15,7 +15,7 @@ npm.cmd run dev
 ## Настройка Supabase
 
 1. Создайте проект на Supabase.
-2. В SQL Editor по порядку примените миграции из `supabase/migrations/` (`001_initial.sql`, `002_category_icons.sql`, `003_custom_category_icons.sql`).
+2. В SQL Editor по порядку примените миграции из `supabase/migrations/` (`001_initial.sql`, `002_category_icons.sql`, `003_custom_category_icons.sql`, `004_item_outfit_order.sql`).
 3. Включите Email Auth в Authentication -> Providers.
 4. Добавьте URL приложения в Authentication -> URL Configuration:
    - Site URL: `https://masloholst.github.io/Outfeeder/`
@@ -23,7 +23,7 @@ npm.cmd run dev
 5. Скопируйте Project URL и publishable/anon key в переменные окружения.
 6. Не размещайте service-role key в клиентском приложении.
 
-Миграции создают таблицы `categories`, `outfits`, `items`, приватные buckets `outfits` и `item-crops`, а также RLS policies для данных и storage; `002`/`003` добавляют иконки категорий (`categories.icon_key`).
+Миграции создают таблицы `categories`, `outfits`, `items`, приватные buckets `outfits` и `item-crops`, а также RLS policies для данных и storage; `002`/`003` добавляют иконки категорий (`categories.icon_key`), `004` — порядок вещей внутри аутфита (`items.outfit_sort_order`).
 
 ## Переход на собственный backend
 

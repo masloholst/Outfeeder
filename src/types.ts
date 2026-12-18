@@ -25,5 +25,6 @@ export interface Item {
   category_id: string
   image_path: string
   sort_order: number
+  outfit_sort_order?: number | null
   created_at: string
 }

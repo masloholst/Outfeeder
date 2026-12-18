@@ -3,7 +3,11 @@ import type { PointerEvent as ReactPointerEvent, DragEvent as ReactDragEvent } f
 import type { Session } from '@supabase/supabase-js'
 import {
   DndContext,
+  KeyboardSensor,
+  MouseSensor,
   PointerSensor,
+  TouchSensor,
+  closestCenter,
   useDroppable,
   useSensor,
   useSensors,
@@ -13,6 +17,7 @@ import {
   SortableContext,
   arrayMove,
   rectSortingStrategy,
+  sortableKeyboardCoordinates,
   verticalListSortingStrategy,
   useSortable,
 } from '@dnd-kit/sortable'
@@ -22,6 +27,7 @@ import { isSupabaseConfigured, supabase } from './lib/supabase'
 import { createSignedUrl } from './lib/storage'
 import CategoryPicker from './components/CategoryPicker'
 import CategoryIcon from './components/CategoryIcon'
+import DeleteCategoryDialog from './components/DeleteCategoryDialog'
 import type { Category, Item, Outfit, OutfitStatus } from './types'
 
 type Tab = 'outfits' | 'library'
@@ -167,9 +173,32 @@ function SortableOutfitCard({ outfit, onOpen, onDelete, onStartProcessing }: {
   )
 }
 
-function KanbanColumn({ status, outfits, onOpen, onDelete, onStartProcessing }: {
+function EmptyAnalysisHint() {
+  return (
+    <div className="flex items-end gap-8 pl-[19px] text-neutral-500">
+      <svg
+        aria-hidden="true"
+        width="16"
+        height="80"
+        viewBox="0 0 16 80"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="shrink-0"
+      >
+        <path d="M8 79V1M1 9l7-8 7 8" />
+      </svg>
+      <p className="pb-6 text-sm">Выберите аутфит, чтобы начать разбор</p>
+    </div>
+  )
+}
+
+function KanbanColumn({ status, outfits, showEmptyHint, onOpen, onDelete, onStartProcessing }: {
   status: OutfitStatus
   outfits: Outfit[]
+  showEmptyHint: boolean
   onOpen: (outfit: Outfit) => void
   onDelete: (outfit: Outfit) => void
   onStartProcessing: (outfit: Outfit) => void
@@ -180,9 +209,11 @@ function KanbanColumn({ status, outfits, onOpen, onDelete, onStartProcessing }: 
       ref={setNodeRef}
       className={`min-h-[70vh] border-t border-neutral-300 pt-3 transition ${isOver ? 'bg-neutral-100' : ''}`}
     >
-      <div className="mb-3 flex justify-end">
-        <span className="text-xs text-neutral-400">{outfits.length}</span>
-      </div>
+      {showEmptyHint ? <EmptyAnalysisHint /> : (
+        <div className="mb-3 flex justify-end">
+          <span className="text-xs text-neutral-400">{outfits.length}</span>
+        </div>
+      )}
       <SortableContext items={outfits.map((item) => item.id)} strategy={rectSortingStrategy}>
         <div className="flex flex-wrap items-start gap-[5px]">
           {outfits.map((outfit) => (
@@ -223,6 +254,7 @@ function StatusTab({ status, label, selected, onSelect }: {
 
 function OutfitsView({
   outfits,
+  outfitsLoaded,
   setOutfits,
   selectedStatus,
   setSelectedStatus,
@@ -238,6 +270,7 @@ function OutfitsView({
   onAddPhotoRequestHandled,
 }: {
   outfits: Outfit[]
+  outfitsLoaded: boolean
   setOutfits: React.Dispatch<React.SetStateAction<Outfit[]>>
   selectedStatus: OutfitStatus
   setSelectedStatus: React.Dispatch<React.SetStateAction<OutfitStatus>>
@@ -438,6 +471,10 @@ function OutfitsView({
     if (activeOutfit) onOpen(activeOutfit)
   }
 
+  const visibleOutfits = outfits
+    .filter((item) => item.status === selectedStatus && !item.archived)
+    .sort((a, b) => a.sort_order - b.sort_order)
+
   return (
     <div
       className="relative"
@@ -526,9 +563,8 @@ function OutfitsView({
         ) : (
           <KanbanColumn
             status={selectedStatus}
-            outfits={outfits
-              .filter((item) => item.status === selectedStatus && !item.archived)
-              .sort((a, b) => a.sort_order - b.sort_order)}
+            outfits={visibleOutfits}
+            showEmptyHint={outfitsLoaded && selectedStatus === 'in_progress' && visibleOutfits.length === 0}
             onOpen={(outfit) => {
               setSelectedStatus('in_progress')
               onOpen(outfit)
@@ -550,6 +586,73 @@ interface PendingCrop {
   saving?: boolean
   error?: string
   saved?: boolean
+}
+
+// Items are kept oldest first and displayed in reverse, so a new crop appears at the front.
+function sortByOutfitOrder(items: Item[]) {
+  return [...items].sort((a, b) =>
+    (a.outfit_sort_order ?? Infinity) === (b.outfit_sort_order ?? Infinity)
+      ? a.created_at.localeCompare(b.created_at)
+      : (a.outfit_sort_order ?? Infinity) - (b.outfit_sort_order ?? Infinity)
+  )
+}
+
+function SortableSavedItem({ item, category, onDelete }: {
+  item: Item
+  category?: Category
+  onDelete: () => void
+}) {
+  const {
+    attributes,
+    listeners,
+    setActivatorNodeRef,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: item.id })
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={`max-w-full ${isDragging ? 'relative z-10 opacity-70' : ''}`}
+    >
+      <div className="flex h-48 items-center justify-center">
+        <div
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          aria-label={`Переместить вещь${category ? `: ${category.name}` : ''}`}
+          className={`group relative flex h-full max-w-full select-none items-center [-webkit-touch-callout:none] ${
+            isDragging ? 'cursor-grabbing' : 'cursor-grab'
+          }`}
+        >
+          <SignedImage
+            path={item.image_path}
+            bucket="item-crops"
+            alt=""
+            className="block h-48 w-auto max-w-full rounded-lg object-contain"
+          />
+          <button
+            type="button"
+            onClick={onDelete}
+            aria-label="Удалить вещь"
+            title="Удалить"
+            className="absolute right-[6px] top-[6px] flex h-[26px] w-[26px] items-center justify-center rounded-full bg-white/80 text-neutral-500 shadow-sm transition hover:bg-white hover:text-red-600"
+          >
+            <Trash2 size={14} strokeWidth={1.6} />
+          </button>
+        </div>
+      </div>
+      {category && (
+        <p className="mt-2 flex items-center justify-center gap-2.5 text-xl text-neutral-700">
+          <CategoryIcon iconKey={category.icon_key} className="h-12 w-12 shrink-0" />
+          {category.name}
+        </p>
+      )}
+    </div>
+  )
 }
 
 function AnalysisView({ outfit, categories, setCategories, items, setItems, onComplete }: {
@@ -577,18 +680,23 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
   const [saved, setSaved] = useState<Item[]>([])
   const [cropError, setCropError] = useState<string | null>(null)
   const [categoryError, setCategoryError] = useState<string | null>(null)
+  const [itemOrderError, setItemOrderError] = useState<string | null>(null)
+  const savedItemSensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
 
   useEffect(() => {
     if (!supabase) {
-      setSaved(items.filter((item) => item.source_outfit_id === outfit.id))
+      setSaved(sortByOutfitOrder(items.filter((item) => item.source_outfit_id === outfit.id)))
       return
     }
     supabase
       .from('items')
       .select('*')
       .eq('source_outfit_id', outfit.id)
-      .order('sort_order', { ascending: true })
-      .then(({ data }) => setSaved((data as Item[]) ?? []))
+      .then(({ data }) => setSaved(sortByOutfitOrder((data as Item[]) ?? [])))
   }, [outfit.id])
 
   useEffect(() => {
@@ -899,6 +1007,32 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
     }
   }
 
+  function applyOutfitOrder(order: Map<string, number | null | undefined>) {
+    const update = (item: Item) => order.has(item.id) ? { ...item, outfit_sort_order: order.get(item.id) } : item
+    setSaved((current) => sortByOutfitOrder(current.map(update)))
+    setItems((current) => current.map(update))
+  }
+
+  async function reorderSavedItems(event: DragEndEvent) {
+    const oldIndex = saved.findIndex((item) => item.id === String(event.active.id))
+    const newIndex = saved.findIndex((item) => item.id === String(event.over?.id))
+    if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return
+    const previous = new Map(saved.map((item) => [item.id, item.outfit_sort_order]))
+    const reordered = arrayMove(saved, oldIndex, newIndex)
+    applyOutfitOrder(new Map(reordered.map((item, index) => [item.id, index])))
+    setItemOrderError(null)
+    if (!supabase) return
+    const results = await Promise.all(reordered.map((item, index) =>
+      supabase!.from('items').update({ outfit_sort_order: index }).eq('id', item.id)
+    ))
+    const failed = results.find((result) => result.error)
+    if (failed) {
+      console.error('Could not save item order', failed.error)
+      applyOutfitOrder(previous)
+      setItemOrderError('Не удалось сохранить порядок вещей.')
+    }
+  }
+
   async function deleteSavedItem(item: Item) {
     if (!supabase) {
       if (item.image_path.startsWith('blob:')) URL.revokeObjectURL(item.image_path)
@@ -955,6 +1089,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
 
   const featuredCrop = pending[pending.length - 1]
   const otherPendingCrops = pending.slice(0, -1).reverse()
+  const displayedItems = [...saved].reverse()
 
   return (
     <main className="flex min-h-[calc(100vh-190px)] flex-col bg-[#f7f7f5]">
@@ -1019,41 +1154,26 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, onCo
               {renderPendingForm(crop)}
             </div>
           ))}
+          {itemOrderError && <p role="alert" className="mb-2 text-sm text-red-700">{itemOrderError}</p>}
           {saved.length > 0 && (
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-              {[...saved].reverse().map((item) => {
-                const category = categories.find((entry) => entry.id === item.category_id)
-                return (
-                  <div key={item.id} className="min-w-0">
-                    <div className="flex h-48 w-full items-center justify-center">
-                      <div className="group relative flex h-full max-w-full items-center">
-                        <SignedImage
-                          path={item.image_path}
-                          bucket="item-crops"
-                          alt=""
-                          className="block h-48 w-auto max-w-full rounded-lg object-contain"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void deleteSavedItem(item)}
-                          aria-label="Удалить вещь"
-                          title="Удалить"
-                          className="absolute right-[6px] top-[6px] flex h-[26px] w-[26px] items-center justify-center rounded-full bg-white/80 text-neutral-500 shadow-sm transition hover:bg-white hover:text-red-600"
-                        >
-                          <Trash2 size={14} strokeWidth={1.6} />
-                        </button>
-                      </div>
-                    </div>
-                    {category && (
-                      <p className="mt-2 flex items-center gap-1.5 text-sm text-neutral-700">
-                        <CategoryIcon iconKey={category.icon_key} className="h-4 w-4" />
-                        {category.name}
-                      </p>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
+            <DndContext
+              sensors={savedItemSensors}
+              collisionDetection={closestCenter}
+              onDragEnd={(event) => void reorderSavedItems(event)}
+            >
+              <SortableContext items={displayedItems.map((item) => item.id)} strategy={rectSortingStrategy}>
+                <div className="flex flex-wrap items-start gap-x-2 gap-y-4">
+                  {displayedItems.map((item) => (
+                    <SortableSavedItem
+                      key={item.id}
+                      item={item}
+                      category={categories.find((entry) => entry.id === item.category_id)}
+                      onDelete={() => void deleteSavedItem(item)}
+                    />
+                  ))}
+                </div>
+              </SortableContext>
+            </DndContext>
           )}
         </aside>
       </div>
@@ -1127,9 +1247,10 @@ function SortableLibraryItem({ item, expanded, onExpand, onDelete, categoryName,
   )
 }
 
-function SortableLibraryCategory({ category, count, children }: {
+function SortableLibraryCategory({ category, count, onDelete, children }: {
   category: Category
   count: number
+  onDelete: () => void
   children: React.ReactNode
 }) {
   const {
@@ -1148,7 +1269,7 @@ function SortableLibraryCategory({ category, count, children }: {
       style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.4 : 1 }}
       className="mb-10 border-t border-neutral-300 pt-3"
     >
-      <div className="mb-3 flex items-baseline justify-between">
+      <div className="mb-3 flex items-center justify-between">
         <div className="flex items-center gap-1">
           <button
             ref={setActivatorNodeRef}
@@ -1164,7 +1285,18 @@ function SortableLibraryCategory({ category, count, children }: {
           <CategoryIcon iconKey={category.icon_key} className="h-5 w-5" />
           <h2 className="text-sm font-medium">{category.name}</h2>
         </div>
-        <span className="text-xs text-neutral-400">{count}</span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onDelete}
+            aria-label={`Удалить категорию ${category.name}`}
+            title="Удалить категорию"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-400 transition hover:bg-neutral-200 hover:text-red-600"
+          >
+            <Trash2 size={15} strokeWidth={1.6} />
+          </button>
+          <span className="min-w-4 text-right text-xs text-neutral-400">{count}</span>
+        </div>
       </div>
       {children}
     </section>
@@ -1182,6 +1314,7 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [orderError, setOrderError] = useState<string | null>(null)
+  const [categoryToDelete, setCategoryToDelete] = useState<Category | null>(null)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
 
   async function deleteItem(item: Item) {
@@ -1193,6 +1326,40 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
     await supabase.storage.from('item-crops').remove([item.image_path])
     await supabase.from('items').delete().eq('id', item.id)
     setItems((current) => current.filter((entry) => entry.id !== item.id))
+  }
+
+  async function deleteCategory(category: Category): Promise<string | null> {
+    if (supabase) {
+      try {
+        // Rows go first: a failed file cleanup must not leave items pointing at missing images.
+        const { data: deletedItems, error: itemsError } = await supabase
+          .from('items')
+          .delete()
+          .eq('category_id', category.id)
+          .select('image_path')
+        if (itemsError) throw itemsError
+        setItems((current) => current.filter((item) => item.category_id !== category.id))
+
+        const paths = (deletedItems ?? []).map((item) => item.image_path as string)
+        if (paths.length > 0) {
+          const { error: storageError } = await supabase.storage.from('item-crops').remove(paths)
+          if (storageError) console.error('Could not remove category images', storageError)
+        }
+
+        const { error: categoryError } = await supabase.from('categories').delete().eq('id', category.id)
+        if (categoryError) throw categoryError
+      } catch (error) {
+        console.error('Could not delete category', error)
+        return 'Не удалось полностью удалить категорию. Попробуйте ещё раз.'
+      }
+    } else {
+      items
+        .filter((item) => item.category_id === category.id && item.image_path.startsWith('blob:'))
+        .forEach((item) => URL.revokeObjectURL(item.image_path))
+      setItems((current) => current.filter((item) => item.category_id !== category.id))
+    }
+    setCategories((current) => current.filter((entry) => entry.id !== category.id))
+    return null
   }
 
   async function onDragEnd(event: DragEndEvent) {
@@ -1288,6 +1455,14 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
         </span>
       </nav>
       {orderError && <p role="alert" className="mb-3 text-sm text-red-700">{orderError}</p>}
+      {categoryToDelete && (
+        <DeleteCategoryDialog
+          name={categoryToDelete.name}
+          itemCount={items.filter((item) => item.category_id === categoryToDelete.id).length}
+          onConfirm={() => deleteCategory(categoryToDelete)}
+          onClose={() => setCategoryToDelete(null)}
+        />
+      )}
       <DndContext sensors={sensors} onDragEnd={(event) => void onDragEnd(event)}>
         <SortableContext items={categories.map((category) => category.id)} strategy={verticalListSortingStrategy}>
           {categories.map((category) => {
@@ -1295,7 +1470,12 @@ function LibraryView({ categories, setCategories, items, setItems, outfits = [],
               .filter((item) => item.category_id === category.id)
               .sort((a, b) => a.sort_order - b.sort_order)
             return (
-              <SortableLibraryCategory key={category.id} category={category} count={categoryItems.length}>
+              <SortableLibraryCategory
+                key={category.id}
+                category={category}
+                count={categoryItems.length}
+                onDelete={() => setCategoryToDelete(category)}
+              >
                 {categoryItems.length > 0 && (
                   <SortableContext items={categoryItems.map((item) => item.id)} strategy={rectSortingStrategy}>
                     <div className="flex flex-wrap items-start gap-2">
@@ -1355,6 +1535,7 @@ function DemoApp() {
         {tab === 'outfits' && (
           <OutfitsView
             outfits={outfits}
+            outfitsLoaded
             setOutfits={setOutfits}
             selectedStatus={selectedStatus}
             setSelectedStatus={setSelectedStatus}
@@ -1394,6 +1575,7 @@ function DemoApp() {
 function AuthenticatedApp() {
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(true)
+  const [outfitsLoaded, setOutfitsLoaded] = useState(false)
   const { tab, setTab, selectedStatus, setSelectedStatus } = useAppNavigation()
   const [addPhotoRequested, setAddPhotoRequested] = useState(false)
   const [outfits, setOutfits] = useState<Outfit[]>([])
@@ -1436,6 +1618,7 @@ function AuthenticatedApp() {
 
     setCategories((categoryData as Category[]) ?? [])
     setOutfits((outfitData as Outfit[]) ?? [])
+    setOutfitsLoaded(outfitData !== null)
     setItems((itemData as Item[]) ?? [])
   }, [session])
 
@@ -1473,6 +1656,7 @@ function AuthenticatedApp() {
         {tab === 'outfits' && (
           <OutfitsView
             outfits={outfits}
+            outfitsLoaded={outfitsLoaded}
             setOutfits={setOutfits}
             selectedStatus={selectedStatus}
             setSelectedStatus={setSelectedStatus}
