@@ -26,7 +26,8 @@ const SECTIONS = {
   library: { label: 'Items', Icon: Shirt },
 }
 
-export const NAV_CLASS = 'mb-5 grid grid-cols-4 border-b border-neutral-200 sm:flex sm:items-end sm:gap-6'
+// Sticks right below the 3.5rem (h-14) app header.
+export const NAV_CLASS = 'sticky top-14 z-[15] -mt-3 mb-5 grid grid-cols-4 border-b border-neutral-200 bg-[#f7f7f5] pt-3 sm:flex sm:items-end sm:gap-6'
 
 /** Icon above the label on phones, icon next to the label on wider screens. */
 export default function NavTab({ section, selected = false, highlighted = false, buttonRef, onSelect }: {

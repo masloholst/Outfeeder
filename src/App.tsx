@@ -8,11 +8,12 @@ import {
   PointerSensor,
   TouchSensor,
   closestCenter,
+  rectIntersection,
   useDroppable,
   useSensor,
   useSensors,
 } from '@dnd-kit/core'
-import type { DragEndEvent } from '@dnd-kit/core'
+import type { CollisionDetection, DragEndEvent } from '@dnd-kit/core'
 import {
   SortableContext,
   arrayMove,
@@ -292,6 +293,21 @@ function StatusTab({ status, selected, onSelect }: {
   return <NavTab section={status} buttonRef={setNodeRef} selected={selected} highlighted={isOver} onSelect={onSelect} />
 }
 
+// The tabs are sticky, so their position is read from the page: cached rects go stale when it scrolls.
+const detectBoardCollision: CollisionDetection = (args) => {
+  const isTab = (id: string | number) => String(id).startsWith('status-tab-')
+  const point = args.pointerCoordinates
+  const tab = point && args.droppableContainers.find((container) => {
+    const bounds = isTab(container.id) ? container.node.current?.getBoundingClientRect() : null
+    return bounds && point.x >= bounds.left && point.x <= bounds.right && point.y >= bounds.top && point.y <= bounds.bottom
+  })
+  if (tab) return [{ id: tab.id }]
+  return rectIntersection({
+    ...args,
+    droppableContainers: args.droppableContainers.filter((container) => !isTab(container.id)),
+  })
+}
+
 function OutfitsView({
   outfits,
   outfitsLoaded,
@@ -554,7 +570,7 @@ function OutfitsView({
         </div>
       )}
       {statusError && <p role="alert" className="mb-4 text-sm text-red-700">{statusError}</p>}
-      <DndContext sensors={sensors} onDragEnd={onDragEnd}>
+      <DndContext sensors={sensors} collisionDetection={detectBoardCollision} onDragEnd={onDragEnd}>
         <nav className={NAV_CLASS}>
           {OUTFIT_STATUSES.map((status) => (
             <StatusTab
