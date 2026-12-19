@@ -148,9 +148,6 @@ function localBucket(bucket: string) {
 }
 
 export const localBackend = {
-  auth: {
-    getUser: async () => ({ data: { user: { id: LOCAL_USER_ID } }, error: null }),
-  },
   from: (table: Table) => new LocalQuery(table),
   storage: { from: localBucket },
 }

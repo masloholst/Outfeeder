@@ -24,7 +24,8 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { ArrowRight, Check, FolderInput, GripVertical, ImagePlus, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
-import { backend, selectBackend } from './lib/backend'
+import { backend, currentUserId, selectBackend } from './lib/backend'
+import { getErrorMessage } from './lib/errors'
 import { LOCAL_USER_ID } from './lib/localBackend'
 import { supabase } from './lib/supabase'
 import { createSignedUrl } from './lib/storage'
@@ -197,10 +198,29 @@ function EmptyAnalysisHint() {
   )
 }
 
-function KanbanColumn({ status, outfits, showEmptyHint, onOpen, onDelete, onStartProcessing }: {
+function EmptyInspoHint({ isNewUser, onAddPhotos }: { isNewUser: boolean; onAddPhotos: () => void }) {
+  return (
+    <div className="flex min-h-[50vh] flex-col items-center justify-center px-4 text-center">
+      <ImagePlus size={44} strokeWidth={1.3} aria-hidden="true" className="text-neutral-400" />
+      <p className="mt-4 text-balance text-xl font-semibold">
+        {isNewUser ? 'To get started, add outfits you like' : 'Add more outfits you like'}
+      </p>
+      <p className="mt-1 text-balance text-sm text-neutral-600">Save photos or screenshots of looks that inspire you.</p>
+      <button
+        type="button"
+        onClick={onAddPhotos}
+        className="mt-5 rounded-lg bg-emerald-700 px-5 py-3 text-white hover:bg-emerald-800"
+      >
+        Add photos
+      </button>
+    </div>
+  )
+}
+
+function KanbanColumn({ status, outfits, emptyHint, onOpen, onDelete, onStartProcessing }: {
   status: OutfitStatus
   outfits: Outfit[]
-  showEmptyHint: boolean
+  emptyHint: React.ReactNode
   onOpen: (outfit: Outfit) => void
   onDelete: (outfit: Outfit) => void
   onStartProcessing: (outfit: Outfit) => void
@@ -224,7 +244,7 @@ function KanbanColumn({ status, outfits, showEmptyHint, onOpen, onDelete, onStar
       ref={setNodeRef}
       className={`min-h-[70vh] border-t border-neutral-300 pt-3 transition ${isOver ? 'bg-neutral-100' : ''}`}
     >
-      {showEmptyHint ? <EmptyAnalysisHint /> : (
+      {emptyHint || (
         <div className="mb-3 flex justify-end">
           <span className="text-xs text-neutral-400">{outfits.length}</span>
         </div>
@@ -330,11 +350,10 @@ function OutfitsView({
   }, [addPhotoRequested, onAddPhotoRequestHandled])
 
   const upload = useCallback(async (file: File, index = 0) => {
-    const { data: { user } } = await backend.auth.getUser()
-    if (!user) return
+    const userId = currentUserId
     const id = crypto.randomUUID()
     const extension = file.name.split('.').pop()?.toLowerCase() || 'jpg'
-    const path = `${user.id}/${id}.${extension}`
+    const path = `${userId}/${id}.${extension}`
     const uploadResult = await backend.storage.from('outfits').upload(path, file, {
       cacheControl: '3600',
       upsert: false,
@@ -345,7 +364,7 @@ function OutfitsView({
     const firstOrder = outfits.filter((o) => o.status === 'outfits').reduce((min, o) => Math.min(min, o.sort_order), 0)
     const { data, error } = await backend
       .from('outfits')
-      .insert({ id, user_id: user.id, image_path: path, status: 'outfits', sort_order: firstOrder - 1 - index })
+      .insert({ id, user_id: userId, image_path: path, status: 'outfits', sort_order: firstOrder - 1 - index })
       .select()
       .single()
     if (error) throw error
@@ -473,6 +492,12 @@ function OutfitsView({
   const visibleOutfits = outfits
     .filter((item) => item.status === selectedStatus && !item.archived)
     .sort((a, b) => a.sort_order - b.sort_order)
+  const isEmpty = outfitsLoaded && visibleOutfits.length === 0
+  const emptyHint = isEmpty && selectedStatus === 'outfits'
+    ? <EmptyInspoHint isNewUser={outfits.length === 0} onAddPhotos={() => fileInput.current?.click()} />
+    : isEmpty && selectedStatus === 'in_progress'
+      ? <EmptyAnalysisHint />
+      : null
 
   return (
     <div
@@ -541,7 +566,7 @@ function OutfitsView({
           <KanbanColumn
             status={selectedStatus}
             outfits={visibleOutfits}
-            showEmptyHint={outfitsLoaded && selectedStatus === 'in_progress' && visibleOutfits.length === 0}
+            emptyHint={emptyHint}
             onOpen={(outfit) => {
               setSelectedStatus('in_progress')
               onOpen(outfit)
@@ -838,10 +863,9 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
   async function savePending(crop: PendingCrop, categoryId: string) {
     setPending((current) => current.map((item) => item.id === crop.id ? { ...item, saving: true, error: undefined } : item))
     try {
-      const { data: { user } } = await backend.auth.getUser()
-      if (!user) throw new Error('You’re not signed in')
+      const userId = currentUserId
       const id = crypto.randomUUID()
-      const path = `${user.id}/${id}.jpg`
+      const path = `${userId}/${id}.jpg`
       const upload = await backend.storage.from('item-crops').upload(path, crop.blob, {
         cacheControl: '3600',
         upsert: false,
@@ -853,7 +877,7 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
         .from('items')
         .insert({
           id,
-          user_id: user.id,
+          user_id: userId,
           source_outfit_id: outfit.id,
           category_id: categoryId,
           image_path: path,
@@ -871,7 +895,7 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
         : [...current, data as Item])
       setPending((current) => current.filter((item) => item.id !== crop.id))
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Upload failed'
+      const message = getErrorMessage(error, 'Upload failed')
       setPending((current) => current.map((item) =>
         item.id === crop.id ? { ...item, categoryId: undefined, saving: false, error: message } : item
       ))
@@ -889,18 +913,16 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
     const orderedCategories = [...categories].sort((a, b) => a.sort_order - b.sort_order)
     let category: Category
     try {
-      const { data: { user } } = await backend.auth.getUser()
-      if (!user) throw new Error('You’re not signed in')
       const { data, error } = await backend
         .from('categories')
-        .insert({ user_id: user.id, name, sort_order: 0, icon_key: iconKey })
+        .insert({ user_id: currentUserId, name, sort_order: 0, icon_key: iconKey })
         .select()
         .single()
       if (error) throw error
       category = data as Category
     } catch (error) {
       console.error('Could not create category', error)
-      setCategoryError('Couldn’t create the category.')
+      setCategoryError(getErrorMessage(error, 'Couldn’t create the category.'))
       return false
     }
 
@@ -1510,7 +1532,7 @@ export default function App() {
         guestViewRef.current = false
       }
       // A token refresh must not switch the guest view back to the account's data.
-      selectBackend(nextSession !== null && !guestViewRef.current)
+      selectBackend(guestViewRef.current ? null : nextSession?.user.id ?? null)
       setGuestView(guestViewRef.current)
       setSession(nextSession)
       setLoading(false)
@@ -1522,7 +1544,7 @@ export default function App() {
 
   function toggleGuestView() {
     guestViewRef.current = !guestViewRef.current
-    selectBackend(!guestViewRef.current)
+    selectBackend(guestViewRef.current ? null : session?.user.id ?? null)
     setGuestView(guestViewRef.current)
   }
 
@@ -1568,6 +1590,7 @@ export default function App() {
 
 function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNode; notice?: string }) {
   const [outfitsLoaded, setOutfitsLoaded] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const { tab, setTab, selectedStatus, setSelectedStatus } = useAppNavigation()
   const [addPhotoRequested, setAddPhotoRequested] = useState(false)
   const [outfits, setOutfits] = useState<Outfit[]>([])
@@ -1576,26 +1599,26 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
   const [analysisOutfit, setAnalysisOutfit] = useState<Outfit | null>(null)
 
   const loadData = useCallback(async () => {
-    const { data: categoryData } = await backend
-      .from('categories')
-      .select('*')
-      .eq('user_id', userId)
-      .order('sort_order', { ascending: true })
-    const { data: outfitData } = await backend
-      .from('outfits')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('archived', false)
-      .order('sort_order', { ascending: true })
-    const { data: itemData } = await backend
-      .from('items')
-      .select('*')
-      .eq('user_id', userId)
-      .order('sort_order', { ascending: true })
-
+    const [
+      { data: categoryData, error: categoryError },
+      { data: outfitData, error: outfitError },
+      { data: itemData, error: itemError },
+    ] = await Promise.all([
+      backend.from('categories').select('*').eq('user_id', userId).order('sort_order', { ascending: true }),
+      backend.from('outfits').select('*').eq('user_id', userId).eq('archived', false)
+        .order('sort_order', { ascending: true }),
+      backend.from('items').select('*').eq('user_id', userId).order('sort_order', { ascending: true }),
+    ])
+    const error = categoryError ?? outfitError ?? itemError
+    if (error) {
+      console.error('Could not load data', error)
+      setLoadError(getErrorMessage(error, 'Couldn’t load your photos. Please try again.'))
+      return
+    }
+    setLoadError(null)
     setCategories((categoryData as Category[]) ?? [])
     setOutfits((outfitData as Outfit[]) ?? [])
-    setOutfitsLoaded(outfitData !== null)
+    setOutfitsLoaded(true)
     setItems((itemData as Item[]) ?? [])
   }, [userId])
 
@@ -1636,6 +1659,12 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
         {menu}
       </AppHeader>
       {notice && <p role="status" className="bg-emerald-100 px-4 py-2 text-center text-sm text-emerald-900">{notice}</p>}
+      {loadError && (
+        <p role="alert" className="bg-red-50 px-4 py-3 text-center text-sm text-red-800">
+          {loadError}
+          <button type="button" onClick={() => void loadData()} className="ml-3 underline underline-offset-4">Try again</button>
+        </p>
+      )}
       {userId === LOCAL_USER_ID && firstSavedAt && <BackupReminder firstSavedAt={firstSavedAt} />}
       <div className="mx-auto max-w-[1600px] px-3 py-5 md:px-6">
         {tab === 'outfits' && (
