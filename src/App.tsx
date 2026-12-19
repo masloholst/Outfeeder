@@ -23,7 +23,7 @@ import {
   useSortable,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ArrowRight, Check, GripVertical, ImagePlus, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
+import { ArrowRight, Check, FolderInput, GripVertical, ImagePlus, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
 import { backend, selectBackend } from './lib/backend'
 import { LOCAL_USER_ID } from './lib/localBackend'
 import { supabase } from './lib/supabase'
@@ -38,6 +38,7 @@ import NavTab, { NAV_CLASS } from './components/NavTab'
 import CategoryPicker from './components/CategoryPicker'
 import DeleteCategoryDialog from './components/DeleteCategoryDialog'
 import EditableCategoryName from './components/EditableCategoryName'
+import MoveItemDialog from './components/MoveItemDialog'
 import IconPicker from './components/IconPicker'
 import { useZoomableGallery } from './components/useZoomableGallery'
 import type { Size } from './lib/justifiedLayout'
@@ -1124,10 +1125,13 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
   )
 }
 
-function SortableLibraryItem({ item, expanded, onExpand, onDelete, categoryName }: {
+function SortableLibraryItem({ item, expanded, actionsVisible, onShowActions, onExpand, onMove, onDelete, categoryName }: {
   item: Item
   expanded: boolean
+  actionsVisible: boolean
+  onShowActions: () => void
   onExpand: () => void
+  onMove: () => void
   onDelete: () => void
   categoryName: string
 }) {
@@ -1136,6 +1140,7 @@ function SortableLibraryItem({ item, expanded, onExpand, onDelete, categoryName 
     data: { type: 'item', categoryId: item.category_id },
   })
   const [outfitPath, setOutfitPath] = useState<string | null>(null)
+  const touchRef = useRef(false)
 
   useEffect(() => {
     if (!expanded) return
@@ -1153,9 +1158,30 @@ function SortableLibraryItem({ item, expanded, onExpand, onDelete, categoryName 
       style={{ transform: CSS.Transform.toString(transform), transition }}
       className={isDragging ? 'opacity-40' : ''}
     >
-      <div className="group relative inline-flex h-40 w-fit items-center sm:h-48" {...attributes} {...listeners}>
+      <div
+        className="group relative inline-flex h-40 w-fit items-center sm:h-48"
+        {...attributes}
+        {...listeners}
+        onPointerDownCapture={(event) => { touchRef.current = event.pointerType === 'touch' }}
+        onClick={() => { if (touchRef.current) onShowActions() }}
+      >
         <SignedImage path={item.image_path} bucket="item-crops" alt={categoryName} className="block h-40 w-auto max-w-none rounded-lg object-contain sm:h-48" />
-        <div className="absolute bottom-2 right-2 flex gap-1 opacity-0 transition group-hover:opacity-100">
+        {/* Touch screens have no hover: a tap shows the buttons. Hidden ones must not react to it. */}
+        <div className={`absolute bottom-2 left-1 right-2 flex flex-wrap justify-end gap-1 transition ${
+          actionsVisible
+            ? ''
+            : 'pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100'
+        }`}>
+          <button
+            type="button"
+            aria-label="Move to another category"
+            title="Move to another category"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => { e.stopPropagation(); onMove() }}
+            className="rounded-full bg-white p-2"
+          >
+            <FolderInput size={14} />
+          </button>
           <button
             type="button"
             aria-label={expanded ? 'Collapse source outfit' : 'Expand source outfit'}
@@ -1259,12 +1285,29 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [libraryError, setLibraryError] = useState<string | null>(null)
   const [categoryToDelete, setCategoryToDelete] = useState<Category | null>(null)
+  const [itemToMove, setItemToMove] = useState<Item | null>(null)
+  const [actionsItemId, setActionsItemId] = useState<string | null>(null)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
 
   async function deleteItem(item: Item) {
     await backend.storage.from('item-crops').remove([item.image_path])
     await backend.from('items').delete().eq('id', item.id)
     setItems((current) => current.filter((entry) => entry.id !== item.id))
+  }
+
+  async function moveItem(item: Item, category: Category): Promise<string | null> {
+    const lastOrder = items
+      .filter((entry) => entry.category_id === category.id)
+      .reduce((max, entry) => Math.max(max, entry.sort_order), -1)
+    const changes = { category_id: category.id, sort_order: lastOrder + 1 }
+    const { error } = await backend.from('items').update(changes).eq('id', item.id)
+    if (error) {
+      console.error('Could not move item', error)
+      return 'Couldn’t move the item. Please try again.'
+    }
+    setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, ...changes } : entry))
+    setActionsItemId(null)
+    return null
   }
 
   async function updateCategory(
@@ -1385,6 +1428,13 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
           onClose={() => setCategoryToDelete(null)}
         />
       )}
+      {itemToMove && (
+        <MoveItemDialog
+          categories={categories.filter((category) => category.id !== itemToMove.category_id)}
+          onMove={(category) => moveItem(itemToMove, category)}
+          onClose={() => setItemToMove(null)}
+        />
+      )}
       <DndContext sensors={sensors} onDragEnd={(event) => void onDragEnd(event)}>
         <SortableContext items={categories.map((category) => category.id)} strategy={verticalListSortingStrategy}>
           {categories.map((category) => {
@@ -1414,7 +1464,10 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
                           item={item}
                           categoryName={category.name}
                           expanded={expanded.has(item.id)}
+                          actionsVisible={actionsItemId === item.id}
+                          onShowActions={() => setActionsItemId(item.id)}
                           onExpand={() => toggleExpanded(item.id)}
+                          onMove={() => setItemToMove(item)}
                           onDelete={() => void deleteItem(item)}
                         />
                       ))}
