@@ -14,3 +14,7 @@ export async function waitForItemSave(itemId: string) {
 export async function waitForAllItemSaves() {
   await Promise.all(activeSaves.values())
 }
+
+export function isItemSaving(itemId: string) {
+  return activeSaves.has(itemId)
+}

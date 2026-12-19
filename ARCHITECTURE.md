@@ -32,7 +32,7 @@ src/
                                AnalysisView (crop), LibraryView, UserApp
   types.ts                     доменные типы Outfit, Item, Category, OutfitStatus
   lib/supabase.ts              клиент Supabase; isSupabaseConfigured → иначе demo-режим
-  lib/storage.ts               signed URL для приватных файлов
+  lib/storage.ts               signed URL для приватных файлов и их копии в браузере
   components/CategoryPicker.tsx  сетка категорий: выбор, создание, иконка, сортировка
   components/IconPicker.tsx      выбор иконки с поиском
   components/CategoryIcon.tsx    отображение иконки по icon_key

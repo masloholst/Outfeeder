@@ -28,10 +28,11 @@ import { backend, currentUserId, selectBackend } from './lib/backend'
 import { getErrorMessage } from './lib/errors'
 import { LOCAL_USER_ID } from './lib/localBackend'
 import { supabase } from './lib/supabase'
-import { trackItemSave, waitForAllItemSaves, waitForItemSave } from './lib/itemSaves'
+import { deleteDraft, getLastAnalysis, loadDrafts, saveDraft, setLastAnalysis } from './lib/cropDrafts'
+import { isItemSaving, trackItemSave, waitForAllItemSaves, waitForItemSave } from './lib/itemSaves'
 import CatLoader from './components/CatLoader'
 import { startLoading, useIsLoading } from './lib/loading'
-import { createSignedUrl, rememberPreview } from './lib/storage'
+import { forgetAllPictures, forgetOtherPictures, getPictureUrl, rememberPicture } from './lib/storage'
 import AccountMenu from './components/AccountMenu'
 import AuthScreen from './components/AuthScreen'
 import DeviceMenu from './components/DeviceMenu'
@@ -44,6 +45,7 @@ import DeleteCategoryDialog from './components/DeleteCategoryDialog'
 import EditableCategoryName from './components/EditableCategoryName'
 import MoveItemDialog from './components/MoveItemDialog'
 import IconPicker from './components/IconPicker'
+import { useCardRows } from './components/useCardRows'
 import { useZoomableGallery } from './components/useZoomableGallery'
 import type { Size } from './lib/justifiedLayout'
 import type { Category, Item, Outfit, OutfitStatus } from './types'
@@ -93,7 +95,7 @@ function SignedImage({ path, bucket, className, alt, imageRef, imageLoad }: {
   useEffect(() => {
     let active = true
     setError(false)
-    createSignedUrl(path, 7200, bucket)
+    getPictureUrl(bucket, path)
       .then((value) => active && setUrl(value))
       .catch(() => {
         if (!active) return
@@ -400,7 +402,7 @@ function OutfitsView({
       .select()
       .single()
     if (error) throw error
-    rememberPreview('outfits', path, URL.createObjectURL(file))
+    rememberPicture('outfits', path, file)
     setOutfits((current) => [data as Outfit, ...current])
   }, [outfits, setOutfits])
 
@@ -520,9 +522,11 @@ function OutfitsView({
   function selectStatus(status: OutfitStatus) {
     setSelectedStatus(status)
     if (status !== 'in_progress' || analysisOutfit) return
-    const activeOutfit = outfits
+    const activeOutfits = outfits
       .filter((item) => item.status === 'in_progress' && !item.archived)
-      .sort((a, b) => a.sort_order - b.sort_order)[0]
+      .sort((a, b) => a.sort_order - b.sort_order)
+    const lastId = getLastAnalysis(currentUserId)
+    const activeOutfit = activeOutfits.find((item) => item.id === lastId) ?? activeOutfits[0]
     if (activeOutfit) onOpen(activeOutfit)
   }
 
@@ -631,6 +635,7 @@ function OutfitsView({
 interface PendingCrop {
   id: string
   outfitId: string
+  createdAt: number
   blob: Blob
   preview: string
   error?: string
@@ -645,9 +650,12 @@ function sortByOutfitOrder(items: Item[]) {
   )
 }
 
-function SortableSavedItem({ item, category, onUpdateIcon, onDelete }: {
+function SortableSavedItem({ item, category, size, onImageLoad, onUpdateIcon, onDelete }: {
   item: Item
   category?: Category
+  /** Size of the picture area. Unknown until the list has been measured. */
+  size?: Size
+  onImageLoad: (image: HTMLImageElement) => void
   onUpdateIcon: (category: Category, iconKey: string | null) => void
   onDelete: () => void
 }) {
@@ -669,7 +677,7 @@ function SortableSavedItem({ item, category, onUpdateIcon, onDelete }: {
         isDragging ? 'relative z-10 opacity-70' : ''
       }`}
     >
-      <div className="flex h-48 items-center justify-center">
+      <div className="flex items-center justify-center" style={size ?? { height: 192 }}>
         <div
           ref={setActivatorNodeRef}
           {...attributes}
@@ -683,7 +691,8 @@ function SortableSavedItem({ item, category, onUpdateIcon, onDelete }: {
             path={item.image_path}
             bucket="item-crops"
             alt=""
-            className="block h-48 w-auto max-w-full rounded-lg object-contain"
+            imageLoad={onImageLoad}
+            className="block h-full w-auto max-w-full rounded-lg object-contain"
           />
           {item.saving && (
             <CatLoader size={60} label="Saving" className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-white/85 p-1.5 shadow-sm" />
@@ -700,7 +709,7 @@ function SortableSavedItem({ item, category, onUpdateIcon, onDelete }: {
         </div>
       </div>
       {category && (
-        <div className="mt-1.5 flex items-center justify-center gap-2 px-1 text-xl text-neutral-700">
+        <div className="mt-1.5 flex items-center justify-center gap-2 px-1 text-xl text-neutral-700" style={{ width: size?.width }}>
           <IconPicker
             iconKey={category.icon_key}
             label={category.name}
@@ -708,11 +717,67 @@ function SortableSavedItem({ item, category, onUpdateIcon, onDelete }: {
             buttonClassName="h-12 w-12 shrink-0"
             onSelect={(iconKey) => onUpdateIcon(category, iconKey)}
           />
-          <span className="min-w-0 break-words">{category.name}</span>
+          <span className="min-w-0 truncate">{category.name}</span>
         </div>
       )}
     </div>
   )
+}
+
+const isAlreadySaved = (error: { message: string }) => /already exists|duplicate/i.test(error.message)
+
+// Shows the item right away and saves it in the background. If that fails, the crop comes back.
+// Until then the draft stays on the device, so closing the app does not lose the item.
+function startItemSave(
+  crop: PendingCrop,
+  draftItem: { id: string; categoryId: string },
+  sortOrder: number,
+  setItems: React.Dispatch<React.SetStateAction<Item[]>>,
+  setPendingCrops: React.Dispatch<React.SetStateAction<PendingCrop[]>>,
+) {
+  const target = backend
+  const userId = currentUserId
+  const { id, categoryId } = draftItem
+  const path = `${userId}/${id}.jpg`
+  const row = {
+    id,
+    user_id: userId,
+    source_outfit_id: crop.outfitId,
+    category_id: categoryId,
+    image_path: path,
+    sort_order: sortOrder,
+    created_at: new Date().toISOString(),
+  }
+  const draft = { id: crop.id, userId, outfitId: crop.outfitId, blob: crop.blob, createdAt: crop.createdAt }
+  saveDraft({ ...draft, item: draftItem })
+  rememberPicture('item-crops', path, crop.blob)
+  setPendingCrops((current) => current.filter((entry) => entry.id !== crop.id))
+  setItems((current) => [...current, { ...row, saving: true }])
+
+  async function save() {
+    try {
+      const upload = await target.storage.from('item-crops').upload(path, crop.blob, {
+        cacheControl: '3600',
+        upsert: false,
+        contentType: 'image/jpeg',
+      })
+      // A resumed save may find that the previous attempt had already got this far.
+      if (upload.error && !isAlreadySaved(upload.error)) throw upload.error
+      const { error } = await target.from('items').insert(row)
+      if (error && !isAlreadySaved(error)) {
+        await target.storage.from('item-crops').remove([path])
+        throw error
+      }
+      deleteDraft(crop.id)
+      setItems((current) => current.map((item) => item.id === id ? { ...item, saving: false } : item))
+    } catch (error) {
+      console.error('Could not save item', error)
+      saveDraft(draft)
+      setItems((current) => current.filter((item) => item.id !== id))
+      setPendingCrops((current) => [...current, { ...crop, error: getErrorMessage(error, 'Couldn’t save the item.') }])
+    }
+  }
+  trackItemSave(id, save())
 }
 
 function AnalysisView({ outfit, categories, setCategories, items, setItems, pendingCrops, setPendingCrops, onComplete }: {
@@ -890,7 +955,9 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92))
       if (!blob) throw new Error('Canvas crop encoding failed')
       const id = crypto.randomUUID()
-      setPendingCrops((current) => [...current, { id, outfitId: outfit.id, blob, preview: URL.createObjectURL(blob) }])
+      const draft = { id, outfitId: outfit.id, blob, createdAt: Date.now() }
+      saveDraft({ ...draft, userId: currentUserId })
+      setPendingCrops((current) => [...current, { ...draft, preview: URL.createObjectURL(blob) }])
       setCropError(null)
     } catch (error) {
       console.error('Could not create outfit crop', error)
@@ -907,49 +974,12 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
     setSelection(null)
   }
 
-  // Shows the item right away and saves it in the background. If that fails, the crop comes back.
   function saveCrop(crop: PendingCrop, categoryId: string) {
     // The next crop takes this one's place, so a double click must not sort it too.
     if (performance.now() - lastSaveRef.current < 400) return
     lastSaveRef.current = performance.now()
-    const target = backend
-    const userId = currentUserId
-    const id = crypto.randomUUID()
-    const path = `${userId}/${id}.jpg`
-    const row = {
-      id,
-      user_id: userId,
-      source_outfit_id: outfit.id,
-      category_id: categoryId,
-      image_path: path,
-      sort_order: saved.filter((item) => item.category_id === categoryId).length,
-      created_at: new Date().toISOString(),
-    }
-    rememberPreview('item-crops', path, crop.preview)
-    setPendingCrops((current) => current.filter((entry) => entry.id !== crop.id))
-    setItems((current) => [...current, { ...row, saving: true }])
-
-    async function save() {
-      try {
-        const upload = await target.storage.from('item-crops').upload(path, crop.blob, {
-          cacheControl: '3600',
-          upsert: false,
-          contentType: 'image/jpeg',
-        })
-        if (upload.error) throw upload.error
-        const { error } = await target.from('items').insert(row)
-        if (error) {
-          await target.storage.from('item-crops').remove([path])
-          throw error
-        }
-        setItems((current) => current.map((item) => item.id === id ? { ...item, saving: false } : item))
-      } catch (error) {
-        console.error('Could not save item', error)
-        setItems((current) => current.filter((item) => item.id !== id))
-        setPendingCrops((current) => [...current, { ...crop, error: getErrorMessage(error, 'Couldn’t save the item.') }])
-      }
-    }
-    trackItemSave(id, save())
+    const sortOrder = saved.filter((item) => item.category_id === categoryId).length
+    startItemSave(crop, { id: crypto.randomUUID(), categoryId }, sortOrder, setItems, setPendingCrops)
   }
 
   async function createCategory(name: string, iconKey: string | null): Promise<boolean> {
@@ -1084,7 +1114,10 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
           <img src={crop.preview} alt="" className="block h-full max-w-full rounded-lg object-contain" />
           <button
             type="button"
-            onClick={() => setPendingCrops((current) => current.filter((item) => item.id !== crop.id))}
+            onClick={() => {
+              deleteDraft(crop.id)
+              setPendingCrops((current) => current.filter((item) => item.id !== crop.id))
+            }}
             aria-label="Delete crop"
             title="Delete"
             className="absolute right-[6px] top-[6px] flex h-[26px] w-[26px] items-center justify-center rounded-full bg-white/80 text-neutral-500 shadow-sm transition hover:bg-white hover:text-red-600"
@@ -1099,18 +1132,34 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
   const featuredCrop = pending[pending.length - 1]
   const otherPendingCrops = pending.slice(0, -1).reverse()
   const displayedItems = [...saved].reverse()
+  const cardRows = useCardRows(displayedItems.map((item) => ({
+    imagePath: item.image_path,
+    label: categories.find((entry) => entry.id === item.category_id)?.name ?? '',
+  })))
 
   return (
-    <main className="flex min-h-[calc(100vh-190px)] flex-col bg-[#f7f7f5]">
-      <header className="flex h-12 shrink-0 items-center justify-end border-y border-neutral-200 px-3">
+    <main className="-mt-3 flex min-h-[calc(100vh-190px)] flex-col bg-[#f7f7f5] lg:mt-0">
+      {/* Phones: floats over the photo and sticks below the navigation without taking up space. */}
+      <div className="pointer-events-none sticky top-[139px] z-10 flex h-0 justify-end sm:top-[118px] lg:hidden">
         <button
           type="button"
           onClick={onComplete}
           aria-label="Finish analysis"
           title="Finish analysis"
-          className="flex h-8 w-8 items-center justify-center rounded-full text-emerald-700 hover:bg-emerald-50"
+          className="pointer-events-auto flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-white shadow-md transition hover:bg-emerald-800"
         >
-          <Check size={18} />
+          <Check size={26} strokeWidth={2.5} />
+        </button>
+      </div>
+      <header className="hidden h-12 shrink-0 items-center justify-end border-y border-neutral-200 px-3 lg:flex">
+        <button
+          type="button"
+          onClick={onComplete}
+          aria-label="Finish analysis"
+          title="Finish analysis"
+          className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-700 text-white shadow-sm transition hover:bg-emerald-800"
+        >
+          <Check size={22} strokeWidth={2.5} />
         </button>
       </header>
       <div className="grid flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(700px,1fr)]">
@@ -1171,11 +1220,13 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
               onDragEnd={(event) => void reorderSavedItems(event)}
             >
               <SortableContext items={displayedItems.map((item) => item.id)} strategy={rectSortingStrategy}>
-                <div className="flex flex-wrap items-start gap-3">
-                  {displayedItems.map((item) => (
+                <div ref={cardRows.containerRef} className="flex flex-wrap items-start gap-3">
+                  {displayedItems.map((item, index) => (
                     <SortableSavedItem
                       key={item.id}
                       item={item}
+                      size={cardRows.sizes[index]}
+                      onImageLoad={(image) => cardRows.reportImage(item.image_path, image)}
                       category={categories.find((entry) => entry.id === item.category_id)}
                       onUpdateIcon={(category, iconKey) => void updateCategoryIcon(category, iconKey)}
                       onDelete={() => void deleteSavedItem(item)}
@@ -1586,7 +1637,10 @@ export default function App() {
       setLoading(false)
     }
     supabase.auth.getSession().then(({ data }) => applySession(data.session))
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => applySession(nextSession))
+    const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === 'SIGNED_OUT') void forgetAllPictures()
+      applySession(nextSession)
+    })
     return () => data.subscription.unsubscribe()
   }, [])
 
@@ -1652,19 +1706,12 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
   const [items, setItems] = useState<Item[]>([])
   const [analysisOutfit, setAnalysisOutfit] = useState<Outfit | null>(null)
   const [pendingCrops, setPendingCrops] = useState<PendingCrop[]>([])
-  const hasUnsavedItems = pendingCrops.length > 0 || items.some((item) => item.saving)
-
-  useEffect(() => {
-    if (!hasUnsavedItems) return
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [hasUnsavedItems])
-
   const isLoading = useIsLoading()
 
   const loadData = useCallback(async () => {
     const finishLoading = startLoading()
+    // Items still being saved from a previous view must be in the list when it loads.
+    await waitForAllItemSaves()
     const [
       { data: categoryData, error: categoryError },
       { data: outfitData, error: outfitError },
@@ -1686,7 +1733,37 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
     setCategories((categoryData as Category[]) ?? [])
     setOutfits((outfitData as Outfit[]) ?? [])
     setOutfitsLoaded(true)
-    setItems((itemData as Item[]) ?? [])
+    const loadedOutfits = (outfitData as Outfit[]) ?? []
+    const loadedItems = (itemData as Item[]) ?? []
+    setItems((current) => [
+      ...loadedItems,
+      ...current.filter((item) => item.saving && !loadedItems.some((loaded) => loaded.id === item.id)),
+    ])
+
+    // Bring back the unfinished analysis: the open outfit, unsorted cut-outs and interrupted saves.
+    const lastId = getLastAnalysis(userId)
+    const lastOutfit = loadedOutfits.find((outfit) => outfit.id === lastId && outfit.status === 'in_progress')
+    if (lastOutfit) setAnalysisOutfit((current) => current ?? lastOutfit)
+    for (const { item, ...draft } of await loadDrafts(userId)) {
+      const isDone = item && loadedItems.some((loaded) => loaded.id === item.id)
+      if (isDone || !loadedOutfits.some((outfit) => outfit.id === draft.outfitId)) {
+        deleteDraft(draft.id)
+        continue
+      }
+      const crop: PendingCrop = { ...draft, preview: URL.createObjectURL(draft.blob) }
+      if (!item) {
+        setPendingCrops((current) => current.some((entry) => entry.id === crop.id) ? current : [...current, crop])
+      } else if (!isItemSaving(item.id)) {
+        const sortOrder = loadedItems.filter((loaded) => loaded.category_id === item.categoryId).length
+        startItemSave(crop, item, sortOrder, setItems, setPendingCrops)
+      }
+    }
+    if (userId !== LOCAL_USER_ID) {
+      void forgetOtherPictures([
+        ...((outfitData as Outfit[]) ?? []).map((outfit) => ({ bucket: 'outfits' as const, path: outfit.image_path })),
+        ...((itemData as Item[]) ?? []).map((item) => ({ bucket: 'item-crops' as const, path: item.image_path })),
+      ])
+    }
   }, [userId])
 
   useEffect(() => {
@@ -1697,6 +1774,7 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
     setOutfits((current) => current.map((item) =>
       item.id === outfit.id ? { ...item, status: 'in_progress' } : item
     ))
+    setLastAnalysis(userId, outfit.id)
     setSelectedStatus('in_progress')
     setAnalysisOutfit({ ...outfit, status: 'in_progress' })
     setTab('outfits')
@@ -1706,14 +1784,17 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
     if (!analysisOutfit) return
     await backend.from('outfits').update({ status: 'analyzed' }).eq('id', analysisOutfit.id)
     setOutfits((current) => current.map((item) => item.id === analysisOutfit.id ? { ...item, status: 'analyzed' } : item))
+    setLastAnalysis(userId, null)
     setSelectedStatus('analyzed')
     setAnalysisOutfit(null)
     setTab('outfits')
   }
 
-  const openOutfitId = tab === 'outfits' && selectedStatus === 'in_progress' ? analysisOutfit?.id : undefined
-  const failedCrop = pendingCrops.find((crop) => crop.error && crop.outfitId !== openOutfitId)
-  const failedOutfit = failedCrop && outfits.find((outfit) => outfit.id === failedCrop.outfitId)
+  // An unfinished analysis keeps its failed cut-outs in place. Only a finished one needs a message,
+  // because nobody would look for them there.
+  const failedOutfit = outfits.find((outfit) =>
+    outfit.status === 'analyzed' && pendingCrops.some((crop) => crop.error && crop.outfitId === outfit.id)
+  )
   const firstSavedAt = [...outfits, ...items].map((entry) => entry.created_at).sort()[0]
 
   return (
