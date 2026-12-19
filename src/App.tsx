@@ -32,6 +32,7 @@ import AccountMenu from './components/AccountMenu'
 import AuthScreen from './components/AuthScreen'
 import DeviceMenu from './components/DeviceMenu'
 import AppHeader from './components/AppHeader'
+import BackupReminder from './components/BackupReminder'
 import NavTab, { NAV_CLASS } from './components/NavTab'
 import CategoryPicker from './components/CategoryPicker'
 import DeleteCategoryDialog from './components/DeleteCategoryDialog'
@@ -1539,6 +1540,8 @@ function UserApp({ userId, menu }: { userId: string; menu: React.ReactNode }) {
     setTab('outfits')
   }
 
+  const firstSavedAt = [...outfits, ...items].map((entry) => entry.created_at).sort()[0]
+
   return (
     <div className="min-h-screen bg-[#f7f7f5]">
       <AppHeader
@@ -1551,6 +1554,7 @@ function UserApp({ userId, menu }: { userId: string; menu: React.ReactNode }) {
       >
         {menu}
       </AppHeader>
+      {userId === LOCAL_USER_ID && firstSavedAt && <BackupReminder firstSavedAt={firstSavedAt} />}
       <div className="mx-auto max-w-[1600px] px-3 py-5 md:px-6">
         {tab === 'outfits' && (
           <OutfitsView

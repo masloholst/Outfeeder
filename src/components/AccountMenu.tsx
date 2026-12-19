@@ -75,7 +75,7 @@ function AccountMenuContent({ email }: { email: string }) {
 
 export default function AccountMenu({ email }: { email: string }) {
   return (
-    <HeaderMenu label="Account">
+    <HeaderMenu>
       <AccountMenuContent email={email} />
     </HeaderMenu>
   )

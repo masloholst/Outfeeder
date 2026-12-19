@@ -5,6 +5,10 @@ import type { Row, Table } from './localDatabase'
 const SIGNATURE = 'OUTFEEDER1'
 const PREFIX_LENGTH = SIGNATURE.length + 4
 const LAST_BACKUP_KEY = 'outfeeder:last-backup'
+const SNOOZED_UNTIL_KEY = 'outfeeder:backup-reminder-after'
+const DAY = 24 * 60 * 60 * 1000
+
+export const BACKUP_SAVED_EVENT = 'outfeeder:backup-saved'
 
 export class InvalidBackupError extends Error {
   constructor() {
@@ -20,6 +24,17 @@ interface BackupHeader {
 export function getLastBackup() {
   const value = localStorage.getItem(LAST_BACKUP_KEY)
   return value ? new Date(value) : null
+}
+
+// Counts a week from the last backup, or from the first photo if there has been none.
+export function isBackupDue(firstSavedAt: string) {
+  const now = Date.now()
+  if (now < Number(localStorage.getItem(SNOOZED_UNTIL_KEY))) return false
+  return now - (getLastBackup() ?? new Date(firstSavedAt)).getTime() >= 7 * DAY
+}
+
+export function snoozeBackupReminder() {
+  localStorage.setItem(SNOOZED_UNTIL_KEY, String(Date.now() + DAY))
 }
 
 export async function downloadBackup() {
@@ -50,6 +65,7 @@ export async function downloadBackup() {
   // The browser reads the file after the click, so release it later.
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
   localStorage.setItem(LAST_BACKUP_KEY, now.toISOString())
+  window.dispatchEvent(new Event(BACKUP_SAVED_EVENT))
 }
 
 async function readHeader(file: File): Promise<{ header: BackupHeader; offset: number }> {

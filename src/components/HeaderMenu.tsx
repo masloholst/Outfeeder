@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { CircleUserRound } from 'lucide-react'
+import { Settings } from 'lucide-react'
 import { PRIVACY_URL, TERMS_URL } from '../lib/auth'
 
-export default function HeaderMenu({ label, children }: { label: string; children: React.ReactNode }) {
+export default function HeaderMenu({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
 
@@ -26,20 +26,20 @@ export default function HeaderMenu({ label, children }: { label: string; childre
     <div ref={rootRef} className="relative">
       <button
         type="button"
-        aria-label={label}
-        title={label}
+        aria-label="Settings"
+        title="Settings"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
         className="flex h-10 w-10 items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-200 sm:h-9 sm:w-9"
       >
-        <CircleUserRound size={26} strokeWidth={1.6} />
+        <Settings size={25} strokeWidth={1.6} />
       </button>
       {open && (
         <div
           role="dialog"
-          aria-label={label}
-          className="absolute right-0 top-full z-50 mt-2 w-[min(300px,calc(100vw-2rem))] rounded-lg border border-neutral-200 bg-white p-4 text-sm shadow-lg"
+          aria-label="Settings"
+          className="absolute right-0 top-full z-50 mt-2 max-h-[calc(100dvh-5rem)] w-[min(340px,calc(100vw-2rem))] overflow-y-auto rounded-lg border border-neutral-200 bg-white p-4 text-sm shadow-lg"
         >
           {children}
           <div className="mt-4 flex gap-4 border-t border-neutral-200 pt-3 text-xs text-neutral-500">
