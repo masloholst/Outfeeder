@@ -27,4 +27,6 @@ export interface Item {
   sort_order: number
   outfit_sort_order?: number | null
   created_at: string
+  /** Only on screen: the item is still being saved. */
+  saving?: boolean
 }

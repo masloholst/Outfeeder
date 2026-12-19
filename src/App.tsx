@@ -23,12 +23,13 @@ import {
   useSortable,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ArrowRight, Check, FolderInput, GripVertical, ImagePlus, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
+import { ArrowRight, Check, FolderInput, GripVertical, ImagePlus, LoaderCircle, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
 import { backend, currentUserId, selectBackend } from './lib/backend'
 import { getErrorMessage } from './lib/errors'
 import { LOCAL_USER_ID } from './lib/localBackend'
 import { supabase } from './lib/supabase'
-import { createSignedUrl } from './lib/storage'
+import { trackItemSave, waitForAllItemSaves, waitForItemSave } from './lib/itemSaves'
+import { createSignedUrl, rememberPreview } from './lib/storage'
 import AccountMenu from './components/AccountMenu'
 import AuthScreen from './components/AuthScreen'
 import DeviceMenu from './components/DeviceMenu'
@@ -306,7 +307,10 @@ function OutfitsView({
   analysisOutfit,
   categories,
   setCategories,
+  items,
   setItems,
+  pendingCrops,
+  setPendingCrops,
   onOpen,
   onCompleteAnalysis,
   onShowLibrary,
@@ -321,7 +325,10 @@ function OutfitsView({
   analysisOutfit: Outfit | null
   categories: Category[]
   setCategories: React.Dispatch<React.SetStateAction<Category[]>>
+  items: Item[]
   setItems: React.Dispatch<React.SetStateAction<Item[]>>
+  pendingCrops: PendingCrop[]
+  setPendingCrops: React.Dispatch<React.SetStateAction<PendingCrop[]>>
   onOpen: (outfit: Outfit) => void
   onCompleteAnalysis: () => void
   onShowLibrary: () => void
@@ -412,6 +419,7 @@ function OutfitsView({
   }
 
   async function deleteOutfit(outfit: Outfit) {
+    await waitForAllItemSaves()
     const { count, error } = await backend
       .from('items')
       .select('id', { count: 'exact', head: true })
@@ -559,7 +567,10 @@ function OutfitsView({
             outfit={analysisOutfit}
             categories={categories}
             setCategories={setCategories}
+            items={items}
             setItems={setItems}
+            pendingCrops={pendingCrops}
+            setPendingCrops={setPendingCrops}
             onComplete={onCompleteAnalysis}
           />
         ) : (
@@ -582,12 +593,10 @@ function OutfitsView({
 
 interface PendingCrop {
   id: string
+  outfitId: string
   blob: Blob
   preview: string
-  categoryId?: string
-  saving?: boolean
   error?: string
-  saved?: boolean
 }
 
 // Items are kept oldest first and displayed in reverse, so a new crop appears at the front.
@@ -619,7 +628,9 @@ function SortableSavedItem({ item, category, onUpdateIcon, onDelete }: {
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={`max-w-full ${isDragging ? 'relative z-10 opacity-70' : ''}`}
+      className={`max-w-full rounded-xl border border-neutral-200 bg-white/60 p-2 shadow-sm ${
+        isDragging ? 'relative z-10 opacity-70' : ''
+      }`}
     >
       <div className="flex h-48 items-center justify-center">
         <div
@@ -637,6 +648,11 @@ function SortableSavedItem({ item, category, onUpdateIcon, onDelete }: {
             alt=""
             className="block h-48 w-auto max-w-full rounded-lg object-contain"
           />
+          {item.saving && (
+            <span role="status" aria-label="Saving" className="absolute left-[6px] top-[6px] rounded-full bg-white/80 p-1.5 text-emerald-700 shadow-sm">
+              <LoaderCircle size={14} className="animate-spin" />
+            </span>
+          )}
           <button
             type="button"
             onClick={onDelete}
@@ -649,7 +665,7 @@ function SortableSavedItem({ item, category, onUpdateIcon, onDelete }: {
         </div>
       </div>
       {category && (
-        <div className="mt-2 flex items-center justify-center gap-2.5 text-xl text-neutral-700">
+        <div className="mt-1.5 flex items-center justify-center gap-2 px-1 text-xl text-neutral-700">
           <IconPicker
             iconKey={category.icon_key}
             label={category.name}
@@ -657,18 +673,21 @@ function SortableSavedItem({ item, category, onUpdateIcon, onDelete }: {
             buttonClassName="h-12 w-12 shrink-0"
             onSelect={(iconKey) => onUpdateIcon(category, iconKey)}
           />
-          {category.name}
+          <span className="min-w-0 break-words">{category.name}</span>
         </div>
       )}
     </div>
   )
 }
 
-function AnalysisView({ outfit, categories, setCategories, setItems, onComplete }: {
+function AnalysisView({ outfit, categories, setCategories, items, setItems, pendingCrops, setPendingCrops, onComplete }: {
   outfit: Outfit
   categories: Category[]
   setCategories: React.Dispatch<React.SetStateAction<Category[]>>
+  items: Item[]
   setItems: React.Dispatch<React.SetStateAction<Item[]>>
+  pendingCrops: PendingCrop[]
+  setPendingCrops: React.Dispatch<React.SetStateAction<PendingCrop[]>>
   onComplete: () => void
 }) {
   const imageRef = useRef<HTMLImageElement>(null)
@@ -684,8 +703,9 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
   const [selection, setSelection] = useState<{ x: number; y: number; width: number; height: number } | null>(null)
   const selectionRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null)
   const startRef = useRef<{ x: number; y: number } | null>(null)
-  const [pending, setPending] = useState<PendingCrop[]>([])
-  const [saved, setSaved] = useState<Item[]>([])
+  const lastSaveRef = useRef(0)
+  const pending = pendingCrops.filter((crop) => crop.outfitId === outfit.id)
+  const saved = sortByOutfitOrder(items.filter((item) => item.source_outfit_id === outfit.id))
   const [cropError, setCropError] = useState<string | null>(null)
   const [categoryError, setCategoryError] = useState<string | null>(null)
   const [itemOrderError, setItemOrderError] = useState<string | null>(null)
@@ -694,14 +714,6 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
-
-  useEffect(() => {
-    backend
-      .from('items')
-      .select('*')
-      .eq('source_outfit_id', outfit.id)
-      .then(({ data }) => setSaved(sortByOutfitOrder((data as Item[]) ?? [])))
-  }, [outfit.id])
 
   useEffect(() => {
     // The request is only sent once the query is awaited or given a callback.
@@ -843,7 +855,7 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92))
       if (!blob) throw new Error('Canvas crop encoding failed')
       const id = crypto.randomUUID()
-      setPending((current) => [...current, { id, blob, preview: URL.createObjectURL(blob) }])
+      setPendingCrops((current) => [...current, { id, outfitId: outfit.id, blob, preview: URL.createObjectURL(blob) }])
       setCropError(null)
     } catch (error) {
       console.error('Could not create outfit crop', error)
@@ -860,46 +872,49 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
     setSelection(null)
   }
 
-  async function savePending(crop: PendingCrop, categoryId: string) {
-    setPending((current) => current.map((item) => item.id === crop.id ? { ...item, saving: true, error: undefined } : item))
-    try {
-      const userId = currentUserId
-      const id = crypto.randomUUID()
-      const path = `${userId}/${id}.jpg`
-      const upload = await backend.storage.from('item-crops').upload(path, crop.blob, {
-        cacheControl: '3600',
-        upsert: false,
-        contentType: 'image/jpeg',
-      })
-      if (upload.error) throw upload.error
-      const maxOrder = saved.filter((item) => item.category_id === categoryId).length
-      const { data, error } = await backend
-        .from('items')
-        .insert({
-          id,
-          user_id: userId,
-          source_outfit_id: outfit.id,
-          category_id: categoryId,
-          image_path: path,
-          sort_order: maxOrder,
-        })
-        .select()
-        .single()
-      if (error) {
-        await backend.storage.from('item-crops').remove([path])
-        throw error
-      }
-      setSaved((current) => [...current, data as Item])
-      setItems((current) => current.some((item) => item.id === (data as Item).id)
-        ? current
-        : [...current, data as Item])
-      setPending((current) => current.filter((item) => item.id !== crop.id))
-    } catch (error) {
-      const message = getErrorMessage(error, 'Upload failed')
-      setPending((current) => current.map((item) =>
-        item.id === crop.id ? { ...item, categoryId: undefined, saving: false, error: message } : item
-      ))
+  // Shows the item right away and saves it in the background. If that fails, the crop comes back.
+  function saveCrop(crop: PendingCrop, categoryId: string) {
+    // The next crop takes this one's place, so a double click must not sort it too.
+    if (performance.now() - lastSaveRef.current < 400) return
+    lastSaveRef.current = performance.now()
+    const target = backend
+    const userId = currentUserId
+    const id = crypto.randomUUID()
+    const path = `${userId}/${id}.jpg`
+    const row = {
+      id,
+      user_id: userId,
+      source_outfit_id: outfit.id,
+      category_id: categoryId,
+      image_path: path,
+      sort_order: saved.filter((item) => item.category_id === categoryId).length,
+      created_at: new Date().toISOString(),
     }
+    rememberPreview('item-crops', path, crop.preview)
+    setPendingCrops((current) => current.filter((entry) => entry.id !== crop.id))
+    setItems((current) => [...current, { ...row, saving: true }])
+
+    async function save() {
+      try {
+        const upload = await target.storage.from('item-crops').upload(path, crop.blob, {
+          cacheControl: '3600',
+          upsert: false,
+          contentType: 'image/jpeg',
+        })
+        if (upload.error) throw upload.error
+        const { error } = await target.from('items').insert(row)
+        if (error) {
+          await target.storage.from('item-crops').remove([path])
+          throw error
+        }
+        setItems((current) => current.map((item) => item.id === id ? { ...item, saving: false } : item))
+      } catch (error) {
+        console.error('Could not save item', error)
+        setItems((current) => current.filter((item) => item.id !== id))
+        setPendingCrops((current) => [...current, { ...crop, error: getErrorMessage(error, 'Couldn’t save the item.') }])
+      }
+    }
+    trackItemSave(id, save())
   }
 
   async function createCategory(name: string, iconKey: string | null): Promise<boolean> {
@@ -981,7 +996,6 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
 
   function applyOutfitOrder(order: Map<string, number | null | undefined>) {
     const update = (item: Item) => order.has(item.id) ? { ...item, outfit_sort_order: order.get(item.id) } : item
-    setSaved((current) => sortByOutfitOrder(current.map(update)))
     setItems((current) => current.map(update))
   }
 
@@ -993,6 +1007,7 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
     const reordered = arrayMove(saved, oldIndex, newIndex)
     applyOutfitOrder(new Map(reordered.map((item, index) => [item.id, index])))
     setItemOrderError(null)
+    await waitForAllItemSaves()
     const results = await Promise.all(reordered.map((item, index) =>
       backend.from('items').update({ outfit_sort_order: index }).eq('id', item.id)
     ))
@@ -1005,9 +1020,9 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
   }
 
   async function deleteSavedItem(item: Item) {
+    await waitForItemSave(item.id)
     await backend.storage.from('item-crops').remove([item.image_path])
     await backend.from('items').delete().eq('id', item.id)
-    setSaved((current) => current.filter((entry) => entry.id !== item.id))
     setItems((current) => current.filter((entry) => entry.id !== item.id))
   }
 
@@ -1015,16 +1030,10 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
     return (
       <CategoryPicker
         categories={categories}
-        selectedCategoryId={crop.categoryId}
-        selectionDisabled={Boolean(crop.saving)}
         onReorder={(reordered) => void reorderCategories(reordered)}
         onCreate={createCategory}
         onUpdateIcon={(category, iconKey) => void updateCategoryIcon(category, iconKey)}
-        onSelect={(category) => {
-          const selectedCrop = { ...crop, categoryId: category.id }
-          setPending((current) => current.map((item) => item.id === crop.id ? selectedCrop : item))
-          void savePending(selectedCrop, category.id)
-        }}
+        onSelect={(category) => saveCrop(crop, category.id)}
       />
     )
   }
@@ -1040,7 +1049,7 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
           <img src={crop.preview} alt="" className="block h-full max-w-full rounded-lg object-contain" />
           <button
             type="button"
-            onClick={() => setPending((current) => current.filter((item) => item.id !== crop.id))}
+            onClick={() => setPendingCrops((current) => current.filter((item) => item.id !== crop.id))}
             aria-label="Delete crop"
             title="Delete"
             className="absolute right-[6px] top-[6px] flex h-[26px] w-[26px] items-center justify-center rounded-full bg-white/80 text-neutral-500 shadow-sm transition hover:bg-white hover:text-red-600"
@@ -1127,7 +1136,7 @@ function AnalysisView({ outfit, categories, setCategories, setItems, onComplete 
               onDragEnd={(event) => void reorderSavedItems(event)}
             >
               <SortableContext items={displayedItems.map((item) => item.id)} strategy={rectSortingStrategy}>
-                <div className="flex flex-wrap items-start gap-x-2 gap-y-4">
+                <div className="flex flex-wrap items-start gap-3">
                   {displayedItems.map((item) => (
                     <SortableSavedItem
                       key={item.id}
@@ -1312,6 +1321,7 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
 
   async function deleteItem(item: Item) {
+    await waitForItemSave(item.id)
     await backend.storage.from('item-crops').remove([item.image_path])
     await backend.from('items').delete().eq('id', item.id)
     setItems((current) => current.filter((entry) => entry.id !== item.id))
@@ -1322,6 +1332,7 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
       .filter((entry) => entry.category_id === category.id)
       .reduce((max, entry) => Math.max(max, entry.sort_order), -1)
     const changes = { category_id: category.id, sort_order: lastOrder + 1 }
+    await waitForItemSave(item.id)
     const { error } = await backend.from('items').update(changes).eq('id', item.id)
     if (error) {
       console.error('Could not move item', error)
@@ -1353,6 +1364,7 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
 
   async function deleteCategory(category: Category): Promise<string | null> {
     try {
+      await waitForAllItemSaves()
       // Rows go first: a failed file cleanup must not leave items pointing at missing images.
       const { data: deletedItems, error: itemsError } = await backend
         .from('items')
@@ -1419,6 +1431,7 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
       const withoutCategory = current.filter((item) => item.category_id !== categoryId)
       return [...withoutCategory, ...reordered]
     })
+    await waitForAllItemSaves()
     await Promise.all(reordered.map((item, index) =>
       backend.from('items').update({ sort_order: index }).eq('id', item.id)
     ))
@@ -1597,6 +1610,15 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
   const [categories, setCategories] = useState<Category[]>([])
   const [items, setItems] = useState<Item[]>([])
   const [analysisOutfit, setAnalysisOutfit] = useState<Outfit | null>(null)
+  const [pendingCrops, setPendingCrops] = useState<PendingCrop[]>([])
+  const hasUnsavedItems = pendingCrops.length > 0 || items.some((item) => item.saving)
+
+  useEffect(() => {
+    if (!hasUnsavedItems) return
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [hasUnsavedItems])
 
   const loadData = useCallback(async () => {
     const [
@@ -1644,6 +1666,9 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
     setTab('outfits')
   }
 
+  const openOutfitId = tab === 'outfits' && selectedStatus === 'in_progress' ? analysisOutfit?.id : undefined
+  const failedCrop = pendingCrops.find((crop) => crop.error && crop.outfitId !== openOutfitId)
+  const failedOutfit = failedCrop && outfits.find((outfit) => outfit.id === failedCrop.outfitId)
   const firstSavedAt = [...outfits, ...items].map((entry) => entry.created_at).sort()[0]
 
   return (
@@ -1665,6 +1690,14 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
           <button type="button" onClick={() => void loadData()} className="ml-3 underline underline-offset-4">Try again</button>
         </p>
       )}
+      {failedOutfit && (
+        <p role="alert" className="bg-red-50 px-4 py-3 text-center text-sm text-red-800">
+          An item wasn’t saved.
+          <button type="button" onClick={() => void openAnalysis(failedOutfit)} className="ml-3 underline underline-offset-4">
+            Open the outfit to try again
+          </button>
+        </p>
+      )}
       {userId === LOCAL_USER_ID && firstSavedAt && <BackupReminder firstSavedAt={firstSavedAt} />}
       <div className="mx-auto max-w-[1600px] px-3 py-5 md:px-6">
         {tab === 'outfits' && (
@@ -1677,7 +1710,10 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
             analysisOutfit={analysisOutfit}
             categories={categories}
             setCategories={setCategories}
+            items={items}
             setItems={setItems}
+            pendingCrops={pendingCrops}
+            setPendingCrops={setPendingCrops}
             onOpen={(outfit) => void openAnalysis(outfit)}
             onCompleteAnalysis={() => void completeAnalysis()}
             onShowLibrary={() => setTab('library')}

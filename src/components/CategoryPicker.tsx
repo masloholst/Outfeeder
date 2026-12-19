@@ -22,10 +22,8 @@ import type { Category } from '../types'
 import CategoryIcon from './CategoryIcon'
 import IconPicker from './IconPicker'
 
-function SortableCategoryCell({ category, selected, selectionDisabled, draggedRef, onSelect, onUpdateIcon }: {
+function SortableCategoryCell({ category, draggedRef, onSelect, onUpdateIcon }: {
   category: Category
-  selected: boolean
-  selectionDisabled: boolean
   draggedRef: React.RefObject<boolean>
   onSelect: () => void
   onUpdateIcon: (iconKey: string | null) => void
@@ -36,7 +34,7 @@ function SortableCategoryCell({ category, selected, selectionDisabled, draggedRe
   })
 
   function selectIfClick() {
-    if (!draggedRef.current && !selectionDisabled) onSelect()
+    if (!draggedRef.current) onSelect()
   }
 
   return (
@@ -59,9 +57,7 @@ function SortableCategoryCell({ category, selected, selectionDisabled, draggedRe
       className={`relative flex h-[66px] min-w-0 flex-col items-center justify-center rounded-[4px] border px-1 text-center transition-colors ${
         isOver
           ? 'z-10 border-emerald-500 bg-emerald-50'
-          : selected
-            ? 'border-emerald-600 bg-emerald-50 ring-2 ring-inset ring-emerald-600'
-            : 'border-neutral-200 bg-white hover:border-neutral-300'
+          : 'border-neutral-200 bg-white hover:border-neutral-300 active:border-emerald-600 active:bg-emerald-50 active:ring-2 active:ring-inset active:ring-emerald-600'
       } ${isDragging ? 'cursor-grabbing shadow-md' : 'cursor-grab'}`}
     >
       <IconPicker
@@ -72,14 +68,12 @@ function SortableCategoryCell({ category, selected, selectionDisabled, draggedRe
       />
       <button
         type="button"
-        aria-pressed={selected}
-        disabled={selectionDisabled}
         onClick={(event) => {
           event.stopPropagation()
           selectIfClick()
         }}
         style={{ fontSize: '11px', lineHeight: '13px' }}
-        className="mt-0.5 w-full truncate text-[11px] leading-[13px] text-neutral-800 disabled:cursor-default"
+        className="mt-0.5 w-full truncate text-[11px] leading-[13px] text-neutral-800"
       >
         {category.name}
       </button>
@@ -177,10 +171,8 @@ function DraggedCategory({ category }: { category: Category }) {
   )
 }
 
-export default function CategoryPicker({ categories, selectedCategoryId, selectionDisabled, onSelect, onCreate, onUpdateIcon, onReorder }: {
+export default function CategoryPicker({ categories, onSelect, onCreate, onUpdateIcon, onReorder }: {
   categories: Category[]
-  selectedCategoryId?: string
-  selectionDisabled: boolean
   onSelect: (category: Category) => void
   onCreate: (name: string, iconKey: string | null) => Promise<boolean>
   onUpdateIcon: (category: Category, iconKey: string | null) => void
@@ -229,8 +221,6 @@ export default function CategoryPicker({ categories, selectedCategoryId, selecti
             <SortableCategoryCell
               key={category.id}
               category={category}
-              selected={category.id === selectedCategoryId}
-              selectionDisabled={selectionDisabled}
               draggedRef={draggedRef}
               onSelect={() => onSelect(category)}
               onUpdateIcon={(iconKey) => onUpdateIcon(category, iconKey)}
