@@ -57,6 +57,7 @@ function useAppNavigation() {
 
   useEffect(() => {
     const url = new URL(window.location.href)
+    url.searchParams.delete('owner')
     url.searchParams.set('view', tab)
     url.searchParams.set('status', selectedStatus)
     window.history.replaceState(window.history.state, '', url)
@@ -1432,11 +1433,15 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
 // again instead of silently showing an empty on-device library.
 const ACCOUNT_MODE_KEY = 'outfeeder:account'
 
+// The sign-in screen has no link in the app: the owner opens it with "?owner" in the address.
+// This only keeps it out of sight; access is protected by the password and the database rules.
+const isOwnerLink = new URLSearchParams(window.location.search).has('owner')
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(supabase !== null)
   const [signingIn, setSigningIn] = useState(() =>
-    supabase !== null && localStorage.getItem(ACCOUNT_MODE_KEY) !== null
+    supabase !== null && (isOwnerLink || localStorage.getItem(ACCOUNT_MODE_KEY) !== null)
   )
 
   useEffect(() => {
@@ -1480,7 +1485,7 @@ export default function App() {
     <UserApp
       key={LOCAL_USER_ID}
       userId={LOCAL_USER_ID}
-      menu={<DeviceMenu onSignIn={supabase ? () => setSigningIn(true) : undefined} />}
+      menu={<DeviceMenu />}
     />
   )
 }

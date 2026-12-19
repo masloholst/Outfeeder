@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
-import { CircleCheck, CircleX, FileUp, Save, TriangleAlert } from 'lucide-react'
+import { FileUp, Save } from 'lucide-react'
 import { downloadBackup, getLastBackup, isBackupFresh, InvalidBackupError, restoreBackup } from '../lib/backup'
 import HeaderMenu from './HeaderMenu'
+import StatusRow from './StatusRow'
 
 const BUTTON_CLASS = 'flex w-full items-center justify-center gap-2.5 rounded-lg px-3 py-3 disabled:opacity-50'
 
@@ -14,24 +15,7 @@ const SAFETY: { action: string; kept: boolean }[] = [
   { action: 'Lose this phone', kept: false },
 ]
 
-const TONES = {
-  good: { Icon: CircleCheck, className: 'text-emerald-700' },
-  warning: { Icon: TriangleAlert, className: 'text-amber-700' },
-  bad: { Icon: CircleX, className: 'text-red-700' },
-}
-
-function StatusRow({ tone, label, value }: { tone: keyof typeof TONES; label: string; value: string }) {
-  const { Icon, className } = TONES[tone]
-  return (
-    <li className="flex items-center gap-3 py-2.5">
-      <Icon size={20} aria-hidden="true" className={`shrink-0 ${className}`} />
-      <span className="min-w-0 flex-1 font-medium">{label}</span>
-      <span className={`shrink-0 font-medium ${className}`}>{value}</span>
-    </li>
-  )
-}
-
-function DeviceMenuContent({ onSignIn }: { onSignIn?: () => void }) {
+function DeviceMenuContent() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [backup, setBackup] = useState(() => ({ date: getLastBackup(), isFresh: isBackupFresh() }))
@@ -111,19 +95,14 @@ function DeviceMenuContent({ onSignIn }: { onSignIn?: () => void }) {
         This app has no sign-up, for the legal safety of its owner. The owner does not store your data and is not
         responsible for it.
       </p>
-      {onSignIn && (
-        <button type="button" onClick={onSignIn} className="mt-4 text-xs text-neutral-500 underline underline-offset-4">
-          Owner sign in
-        </button>
-      )}
     </>
   )
 }
 
-export default function DeviceMenu({ onSignIn }: { onSignIn?: () => void }) {
+export default function DeviceMenu() {
   return (
     <HeaderMenu>
-      <DeviceMenuContent onSignIn={onSignIn} />
+      <DeviceMenuContent />
     </HeaderMenu>
   )
 }
