@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, DragEvent as ReactDragEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
@@ -30,6 +30,7 @@ import { LOCAL_USER_ID } from './lib/localBackend'
 import { supabase } from './lib/supabase'
 import { trackItemSave, waitForAllItemSaves, waitForItemSave } from './lib/itemSaves'
 import CatLoader from './components/CatLoader'
+import { startLoading, useIsLoading } from './lib/loading'
 import { createSignedUrl, rememberPreview } from './lib/storage'
 import AccountMenu from './components/AccountMenu'
 import AuthScreen from './components/AuthScreen'
@@ -81,19 +82,41 @@ function SignedImage({ path, bucket, className, alt, imageRef, imageLoad }: {
 }) {
   const [url, setUrl] = useState<string | null>(null)
   const [error, setError] = useState(false)
+  const finishLoadingRef = useRef<() => void>(() => {})
+
+  useLayoutEffect(() => {
+    const finishLoading = startLoading()
+    finishLoadingRef.current = finishLoading
+    return finishLoading
+  }, [path, bucket])
 
   useEffect(() => {
     let active = true
     setError(false)
     createSignedUrl(path, 7200, bucket)
       .then((value) => active && setUrl(value))
-      .catch(() => active && setError(true))
+      .catch(() => {
+        if (!active) return
+        setError(true)
+        finishLoadingRef.current()
+      })
     return () => { active = false }
   }, [path, bucket])
 
   if (error) return <div className={`bg-neutral-100 ${className ?? ''}`} />
   if (!url) return <div className={`animate-pulse bg-neutral-100 ${className ?? ''}`} />
-  return <img ref={imageRef} crossOrigin="anonymous" src={url} className={className} alt={alt} draggable={false} onLoad={(event) => imageLoad?.(event.currentTarget)} />
+  return (
+    <img
+      ref={imageRef}
+      crossOrigin="anonymous"
+      src={url}
+      className={className}
+      alt={alt}
+      draggable={false}
+      onLoad={(event) => { finishLoadingRef.current(); imageLoad?.(event.currentTarget) }}
+      onError={() => finishLoadingRef.current()}
+    />
+  )
 }
 
 function SortableOutfitCard({ outfit, size, actionsVisible, onShowActions, onImageLoad, onOpen, onDelete, onStartProcessing }: {
@@ -377,6 +400,7 @@ function OutfitsView({
       .select()
       .single()
     if (error) throw error
+    rememberPreview('outfits', path, URL.createObjectURL(file))
     setOutfits((current) => [data as Outfit, ...current])
   }, [outfits, setOutfits])
 
@@ -1637,7 +1661,10 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
     return () => window.removeEventListener('beforeunload', warn)
   }, [hasUnsavedItems])
 
+  const isLoading = useIsLoading()
+
   const loadData = useCallback(async () => {
+    const finishLoading = startLoading()
     const [
       { data: categoryData, error: categoryError },
       { data: outfitData, error: outfitError },
@@ -1648,6 +1675,7 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
         .order('sort_order', { ascending: true }),
       backend.from('items').select('*').eq('user_id', userId).order('sort_order', { ascending: true }),
     ])
+    finishLoading()
     const error = categoryError ?? outfitError ?? itemError
     if (error) {
       console.error('Could not load data', error)
@@ -1716,8 +1744,13 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
         </p>
       )}
       {userId === LOCAL_USER_ID && firstSavedAt && <BackupReminder firstSavedAt={firstSavedAt} />}
-      {!outfitsLoaded && !loadError && (
-        <CatLoader showLabel className="pointer-events-none fixed inset-x-0 top-[40vh] z-10" />
+      {isLoading && !loadError && (
+        <CatLoader
+          showLabel
+          className={`pointer-events-none fixed left-1/2 top-[38vh] z-30 -translate-x-1/2 rounded-2xl px-6 py-3 ${
+            outfitsLoaded ? 'bg-white/85 shadow-lg' : ''
+          }`}
+        />
       )}
       <div className="mx-auto max-w-[1600px] px-3 py-5 md:px-6">
         {tab === 'outfits' && (
