@@ -23,12 +23,13 @@ import {
   useSortable,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ArrowRight, Check, FolderInput, GripVertical, ImagePlus, LoaderCircle, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
+import { ArrowRight, Check, FolderInput, GripVertical, ImagePlus, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
 import { backend, currentUserId, selectBackend } from './lib/backend'
 import { getErrorMessage } from './lib/errors'
 import { LOCAL_USER_ID } from './lib/localBackend'
 import { supabase } from './lib/supabase'
 import { trackItemSave, waitForAllItemSaves, waitForItemSave } from './lib/itemSaves'
+import CatLoader from './components/CatLoader'
 import { createSignedUrl, rememberPreview } from './lib/storage'
 import AccountMenu from './components/AccountMenu'
 import AuthScreen from './components/AuthScreen'
@@ -335,6 +336,7 @@ function OutfitsView({
   addPhotoRequested: boolean
   onAddPhotoRequestHandled: () => void
 }) {
+  const [uploadingCount, setUploadingCount] = useState(0)
   const [uploadErrors, setUploadErrors] = useState<{ file: File; key: string }[]>([])
   const [statusError, setStatusError] = useState<string | null>(null)
   const [draggingFile, setDraggingFile] = useState(false)
@@ -380,12 +382,15 @@ function OutfitsView({
 
   const handleFiles = useCallback(async (files: File[]) => {
     setSelectedStatus('outfits')
-    for (const [index, file] of files.entries()) {
-      if (!file.type.startsWith('image/')) continue
+    const images = files.filter((file) => file.type.startsWith('image/'))
+    setUploadingCount((count) => count + images.length)
+    for (const [index, file] of images.entries()) {
       try {
         await upload(file, index)
       } catch {
         setUploadErrors((current) => [...current, { file, key: `${file.name}-${file.lastModified}-${crypto.randomUUID()}` }])
+      } finally {
+        setUploadingCount((count) => count - 1)
       }
     }
   }, [setSelectedStatus, upload])
@@ -532,6 +537,14 @@ function OutfitsView({
           void handleFiles(files)
         }}
       />
+      {uploadingCount > 0 && (
+        <CatLoader
+          showLabel
+          size={96}
+          label={uploadingCount === 1 ? 'Adding photo' : `Adding ${uploadingCount} photos`}
+          className="pointer-events-none fixed bottom-6 left-1/2 z-30 -translate-x-1/2 rounded-2xl border border-neutral-200 bg-white/90 px-6 py-3 shadow-lg"
+        />
+      )}
       {uploadErrors.length > 0 && (
         <div className="mb-4 border-y border-red-200 py-3 text-sm text-red-700">
           Couldn’t upload {uploadErrors.length} {uploadErrors.length === 1 ? 'file' : 'files'}.
@@ -628,7 +641,7 @@ function SortableSavedItem({ item, category, onUpdateIcon, onDelete }: {
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={`max-w-full rounded-xl border border-neutral-200 bg-white/60 p-2 shadow-sm ${
+      className={`max-w-full rounded-xl border border-neutral-300 bg-white/70 p-2.5 shadow-md ${
         isDragging ? 'relative z-10 opacity-70' : ''
       }`}
     >
@@ -649,9 +662,7 @@ function SortableSavedItem({ item, category, onUpdateIcon, onDelete }: {
             className="block h-48 w-auto max-w-full rounded-lg object-contain"
           />
           {item.saving && (
-            <span role="status" aria-label="Saving" className="absolute left-[6px] top-[6px] rounded-full bg-white/80 p-1.5 text-emerald-700 shadow-sm">
-              <LoaderCircle size={14} className="animate-spin" />
-            </span>
+            <CatLoader size={60} label="Saving" className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-white/85 p-1.5 shadow-sm" />
           )}
           <button
             type="button"
@@ -1561,7 +1572,13 @@ export default function App() {
     setGuestView(guestViewRef.current)
   }
 
-  if (loading) return <div className="min-h-screen bg-[#f7f7f5]" />
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#f7f7f5]">
+        <CatLoader showLabel />
+      </div>
+    )
+  }
   if (session && guestView) {
     return (
       <UserApp
@@ -1687,7 +1704,7 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
       {loadError && (
         <p role="alert" className="bg-red-50 px-4 py-3 text-center text-sm text-red-800">
           {loadError}
-          <button type="button" onClick={() => void loadData()} className="ml-3 underline underline-offset-4">Try again</button>
+          <button type="button" onClick={() => { setLoadError(null); void loadData() }} className="ml-3 underline underline-offset-4">Try again</button>
         </p>
       )}
       {failedOutfit && (
@@ -1699,6 +1716,9 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
         </p>
       )}
       {userId === LOCAL_USER_ID && firstSavedAt && <BackupReminder firstSavedAt={firstSavedAt} />}
+      {!outfitsLoaded && !loadError && (
+        <CatLoader showLabel className="pointer-events-none fixed inset-x-0 top-[40vh] z-10" />
+      )}
       <div className="mx-auto max-w-[1600px] px-3 py-5 md:px-6">
         {tab === 'outfits' && (
           <OutfitsView

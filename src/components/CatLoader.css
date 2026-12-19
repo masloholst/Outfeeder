@@ -1,0 +1,21 @@
+/* Three quick taps on the ears, then a short rest. Paws, ears and head share the same timing. */
+.cat-loader { animation: cat-appear 0.2s 0.25s both; }
+.cat-arm { transform-origin: 41px 98px; animation: cat-tap 1.5s ease-in-out infinite; }
+.cat-ear { transform-origin: 43px 48px; animation: cat-ear 1.5s ease-in-out infinite; }
+.cat-head { transform-origin: 60px 88px; animation: cat-head 1.5s ease-in-out infinite; }
+.cat-tail { transform-origin: 80px 115px; animation: cat-tail 1.5s ease-in-out infinite alternate; }
+
+@keyframes cat-appear { from { opacity: 0; } }
+@keyframes cat-tap {
+  0%, 24%, 48%, 72%, 100% { transform: rotate(-9deg); }
+  12%, 36%, 60% { transform: rotate(9deg); }
+}
+@keyframes cat-ear {
+  0%, 24%, 48%, 72%, 100% { transform: none; }
+  12%, 36%, 60% { transform: rotate(9deg) scaleY(0.82); }
+}
+@keyframes cat-head {
+  0%, 24%, 48%, 72%, 100% { transform: none; }
+  12%, 36%, 60% { transform: scaleY(0.97); }
+}
+@keyframes cat-tail { from { transform: rotate(-5deg); } to { transform: rotate(8deg); } }

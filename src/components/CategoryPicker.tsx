@@ -107,11 +107,14 @@ function NewCategoryCell({ categories, onCreate, onUpdateIcon }: {
       setIconKey(null)
       return
     }
+    // Clear the field at once, or the new category would be reported as already existing.
     setSaving(true)
+    setName('')
+    setIconKey(null)
     try {
-      if (await onCreate(name.trim(), iconKey)) {
-        setName('')
-        setIconKey(null)
+      if (!(await onCreate(name.trim(), iconKey))) {
+        setName((current) => current || name)
+        setIconKey((current) => current ?? iconKey)
       }
     } finally {
       setSaving(false)
