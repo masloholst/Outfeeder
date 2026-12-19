@@ -36,10 +36,11 @@ export default function HeaderMenu({ children }: { children: React.ReactNode }) 
         <Settings size={25} strokeWidth={1.6} />
       </button>
       {open && (
+        // Full screen on phones: the blurred header is the positioning parent of this fixed panel.
         <div
           role="dialog"
           aria-label="Settings"
-          className="absolute right-0 top-full z-50 mt-2 max-h-[calc(100dvh-5rem)] w-[min(340px,calc(100vw-2rem))] overflow-y-auto rounded-lg border border-neutral-200 bg-white p-4 text-sm shadow-lg"
+          className="fixed inset-x-0 top-14 z-50 h-[calc(100dvh-3.5rem)] overflow-y-auto overscroll-contain bg-white p-4 text-sm sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:h-auto sm:max-h-[calc(100dvh-5rem)] sm:w-[380px] sm:rounded-lg sm:border sm:border-neutral-200 sm:shadow-lg"
         >
           {children}
           <div className="mt-4 flex gap-4 border-t border-neutral-200 pt-3 text-xs text-neutral-500">

@@ -26,7 +26,7 @@ export default function BackupReminder({ firstSavedAt }: { firstSavedAt: string 
         onClick={() => { downloadBackup().catch((error) => { console.error('Backup failed', error); setFailed(true) }) }}
         className="flex items-center gap-2 rounded-md bg-emerald-700 px-3 py-2 text-white hover:bg-emerald-800"
       >
-        <Save size={18} /> Save data
+        <Save size={18} /> Save backup
       </button>
       <button type="button" onClick={() => { snoozeBackupReminder(); setVisible(false) }} className="px-1 py-2 underline underline-offset-4">
         Later

@@ -56,12 +56,12 @@ function SortableCategoryCell({ category, selected, selectionDisabled, draggedRe
         opacity: isDragging ? 0.3 : 1,
         touchAction: 'pan-y',
       }}
-      className={`relative flex h-[66px] min-w-0 flex-col items-center justify-center rounded-[4px] border bg-white px-1 text-center transition-colors ${
+      className={`relative flex h-[66px] min-w-0 flex-col items-center justify-center rounded-[4px] border px-1 text-center transition-colors ${
         isOver
           ? 'z-10 border-emerald-500 bg-emerald-50'
           : selected
-            ? 'border-emerald-200 bg-emerald-50'
-            : 'border-neutral-200 hover:border-neutral-300'
+            ? 'border-emerald-600 bg-emerald-50 ring-2 ring-inset ring-emerald-600'
+            : 'border-neutral-200 bg-white hover:border-neutral-300'
       } ${isDragging ? 'cursor-grabbing shadow-md' : 'cursor-grab'}`}
     >
       <IconPicker

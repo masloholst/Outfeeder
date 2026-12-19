@@ -26,6 +26,11 @@ export function getLastBackup() {
   return value ? new Date(value) : null
 }
 
+export function isBackupFresh() {
+  const last = getLastBackup()
+  return last !== null && Date.now() - last.getTime() < 7 * DAY
+}
+
 // Counts a week from the last backup, or from the first photo if there has been none.
 export function isBackupDue(firstSavedAt: string) {
   const now = Date.now()

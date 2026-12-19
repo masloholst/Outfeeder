@@ -80,7 +80,6 @@ export default function IconPicker({ iconKey, label, onSelect, iconClassName, bu
           <div className="grid grid-cols-[repeat(auto-fill,2rem)] justify-center gap-0.5">
             <button
               type="button"
-              title="Reset icon"
               aria-label="Reset icon"
               aria-pressed={!selectedIconId}
               onClick={() => chooseIcon(null)}
@@ -94,7 +93,6 @@ export default function IconPicker({ iconKey, label, onSelect, iconClassName, bu
               <button
                 key={icon.id}
                 type="button"
-                title={icon.label}
                 aria-label={icon.label}
                 aria-pressed={selectedIconId === icon.id}
                 onClick={() => chooseIcon(icon.id)}
