@@ -33,6 +33,7 @@ import AuthScreen from './components/AuthScreen'
 import DeviceMenu from './components/DeviceMenu'
 import AppHeader from './components/AppHeader'
 import BackupReminder from './components/BackupReminder'
+import GuestViewToggle from './components/GuestViewToggle'
 import NavTab, { NAV_CLASS } from './components/NavTab'
 import CategoryPicker from './components/CategoryPicker'
 import DeleteCategoryDialog from './components/DeleteCategoryDialog'
@@ -1440,6 +1441,8 @@ const isOwnerLink = new URLSearchParams(window.location.search).has('owner')
 export default function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(supabase !== null)
+  const [guestView, setGuestView] = useState(false)
+  const guestViewRef = useRef(false)
   const [signingIn, setSigningIn] = useState(() =>
     supabase !== null && (isOwnerLink || localStorage.getItem(ACCOUNT_MODE_KEY) !== null)
   )
@@ -1450,8 +1453,12 @@ export default function App() {
       if (nextSession) {
         localStorage.setItem(ACCOUNT_MODE_KEY, '1')
         setSigningIn(true)
+      } else {
+        guestViewRef.current = false
       }
-      selectBackend(nextSession !== null)
+      // A token refresh must not switch the guest view back to the account's data.
+      selectBackend(nextSession !== null && !guestViewRef.current)
+      setGuestView(guestViewRef.current)
       setSession(nextSession)
       setLoading(false)
     }
@@ -1460,14 +1467,30 @@ export default function App() {
     return () => data.subscription.unsubscribe()
   }, [])
 
+  function toggleGuestView() {
+    guestViewRef.current = !guestViewRef.current
+    selectBackend(!guestViewRef.current)
+    setGuestView(guestViewRef.current)
+  }
+
   if (loading) return <div className="min-h-screen bg-[#f7f7f5]" />
+  if (session && guestView) {
+    return (
+      <UserApp
+        key={LOCAL_USER_ID}
+        userId={LOCAL_USER_ID}
+        menu={<><GuestViewToggle pressed onToggle={toggleGuestView} /><DeviceMenu /></>}
+        notice="This is what people without an account see. Photos you add here stay on this device, not in your account."
+      />
+    )
+  }
   // The key drops all loaded data when the app switches between the account and the device.
   if (session) {
     return (
       <UserApp
         key={session.user.id}
         userId={session.user.id}
-        menu={<AccountMenu email={session.user.email ?? ''} />}
+        menu={<><GuestViewToggle pressed={false} onToggle={toggleGuestView} /><AccountMenu email={session.user.email ?? ''} /></>}
       />
     )
   }
@@ -1490,7 +1513,7 @@ export default function App() {
   )
 }
 
-function UserApp({ userId, menu }: { userId: string; menu: React.ReactNode }) {
+function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNode; notice?: string }) {
   const [outfitsLoaded, setOutfitsLoaded] = useState(false)
   const { tab, setTab, selectedStatus, setSelectedStatus } = useAppNavigation()
   const [addPhotoRequested, setAddPhotoRequested] = useState(false)
@@ -1559,6 +1582,7 @@ function UserApp({ userId, menu }: { userId: string; menu: React.ReactNode }) {
       >
         {menu}
       </AppHeader>
+      {notice && <p role="status" className="bg-emerald-100 px-4 py-2 text-center text-sm text-emerald-900">{notice}</p>}
       {userId === LOCAL_USER_ID && firstSavedAt && <BackupReminder firstSavedAt={firstSavedAt} />}
       <div className="mx-auto max-w-[1600px] px-3 py-5 md:px-6">
         {tab === 'outfits' && (

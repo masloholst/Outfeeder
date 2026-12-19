@@ -40,6 +40,7 @@ function AccountMenuContent({ email }: { email: string }) {
 
   return (
     <>
+      <p className="mb-3 rounded-md bg-emerald-100 px-3 py-2 text-emerald-900">Owner settings. Only you see this screen.</p>
       <h2 className="text-xl font-bold leading-tight">Your data is stored in your account.</h2>
       <p className="mt-2 leading-snug text-neutral-600">
         You see it on every device where you sign in. Other people can’t see it.
