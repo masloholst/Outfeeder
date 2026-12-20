@@ -158,10 +158,14 @@ async function saveThumbnail(key: string, url: string) {
 }
 
 /** Shows a picture made on this device at once, even while it is still being saved. */
-export function rememberPicture(bucket: PictureBucket, path: string, blob: Blob) {
+export function rememberPicture(bucket: PictureBucket, path: string, picture: Blob | Promise<Blob>) {
   const key = keyOf(bucket, path)
-  openPictures.set(key, Promise.resolve(URL.createObjectURL(blob)))
-  if (!isOnDevice(path)) void savePicture(key, blob)
+  const opening = Promise.resolve(picture).then((blob) => {
+    if (!isOnDevice(path)) void savePicture(key, blob)
+    return URL.createObjectURL(blob)
+  })
+  openPictures.set(key, opening)
+  opening.catch(() => openPictures.delete(key))
 }
 
 /** Frees the space taken by pictures that were deleted, here or on another device. */

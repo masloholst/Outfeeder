@@ -33,6 +33,8 @@ import { isItemSaving, trackItemSave, waitForAllItemSaves, waitForItemSave } fro
 import CatLoader from './components/CatLoader'
 import { startLoading, useIsLoading } from './lib/loading'
 import { forgetAllPictures, forgetOtherPictures, getPictureUrl, getThumbnailUrl, rememberPicture } from './lib/storage'
+import { cropImage, makeCropPreview, makePreviewSource } from './lib/cropImage'
+import type { Area } from './lib/cropImage'
 import { THUMBNAIL_HEIGHT } from './lib/thumbnails'
 import AccountMenu from './components/AccountMenu'
 import AuthScreen from './components/AuthScreen'
@@ -646,7 +648,8 @@ interface PendingCrop {
   id: string
   outfitId: string
   createdAt: number
-  blob: Blob
+  /** The full quality cut-out. It is still being made when the preview appears. */
+  blob: Promise<Blob>
   preview: string
   error?: string
 }
@@ -767,7 +770,7 @@ function startItemSave(
 
   async function save() {
     try {
-      const upload = await target.storage.from('item-crops').upload(path, crop.blob, {
+      const upload = await target.storage.from('item-crops').upload(path, await crop.blob, {
         cacheControl: '3600',
         upsert: false,
         contentType: 'image/jpeg',
@@ -837,16 +840,9 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
   const imageRef = useRef<HTMLImageElement>(null)
   const imagePanelRef = useRef<HTMLDivElement>(null)
   const [imageRatio, setImageRatio] = useState<number | null>(null)
-  const imageReady = imageRatio !== null
-  const [imageBounds, setImageBounds] = useState<{
-    left: number
-    top: number
-    width: number
-    height: number
-    scale: number
-  } | null>(null)
-  const [selection, setSelection] = useState<{ x: number; y: number; width: number; height: number } | null>(null)
-  const selectionRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null)
+  const previewSourceRef = useRef<HTMLCanvasElement | null>(null)
+  const selectionBoxRef = useRef<HTMLDivElement>(null)
+  const selectionRef = useRef<Area | null>(null)
   const startRef = useRef<{ x: number; y: number } | null>(null)
   const lastSaveRef = useRef(0)
   const cropsRef = useRef<HTMLElement>(null)
@@ -860,8 +856,8 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
     const lastCount = lastPendingCountRef.current
     lastPendingCountRef.current = pendingCount
     if (lastCount === pendingCount || window.innerWidth >= 640) return
-    if (pendingCount > lastCount) cropsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    else if (pendingCount === 0) window.scrollTo({ top: 0, behavior: 'smooth' })
+    if (pendingCount > lastCount) cropsRef.current?.scrollIntoView({ block: 'start' })
+    else if (pendingCount === 0) window.scrollTo({ top: 0 })
   }, [pendingCount])
   const saved = sortByOutfitOrder(items.filter((item) => item.source_outfit_id === outfit.id))
   const [cropError, setCropError] = useState<string | null>(null)
@@ -897,21 +893,33 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
     }
   }, [])
 
-  useEffect(() => {
-    if (!imageReady) return
-    let frame = 0
-    const measure = () => {
-      if (frame) cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => setImageBounds(getImageBounds()))
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    if (imagePanelRef.current) observer.observe(imagePanelRef.current)
-    return () => {
-      cancelAnimationFrame(frame)
-      observer.disconnect()
-    }
-  }, [getImageBounds, imageReady])
+  function onPhotoLoad(image: HTMLImageElement) {
+    setImageRatio(image.naturalWidth / image.naturalHeight)
+    previewSourceRef.current = null
+    // Let the photo appear first.
+    window.setTimeout(() => {
+      if (imageRef.current !== image) return
+      try {
+        previewSourceRef.current = makePreviewSource(image)
+      } catch (error) {
+        console.warn('Could not prepare the photo for quick previews', error)
+      }
+    }, 100)
+  }
+
+  // Moves the frame without rendering the whole screen again on every movement of the finger.
+  function showSelection(selection: Area | null) {
+    selectionRef.current = selection
+    const box = selectionBoxRef.current
+    const bounds = selection && getImageBounds()
+    if (!box) return
+    box.hidden = !bounds
+    if (!bounds) return
+    box.style.left = `${bounds.left + selection.x}px`
+    box.style.top = `${bounds.top + selection.y}px`
+    box.style.width = `${selection.width}px`
+    box.style.height = `${selection.height}px`
+  }
 
   const pointerPoint = (event: ReactPointerEvent) => {
     const panel = imagePanelRef.current
@@ -929,14 +937,11 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
     const bounds = getImageBounds()
     if (!point || !bounds || point.x < 0 || point.y < 0 || point.x > bounds.width || point.y > bounds.height) {
       startRef.current = null
-      selectionRef.current = null
-      setSelection(null)
+      showSelection(null)
       return
     }
     startRef.current = point
-    const initialSelection = { x: point.x, y: point.y, width: 0, height: 0 }
-    selectionRef.current = initialSelection
-    setSelection(initialSelection)
+    showSelection({ x: point.x, y: point.y, width: 0, height: 0 })
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
@@ -950,17 +955,15 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
       x: Math.max(0, Math.min(bounds.width, rawPoint.x)),
       y: Math.max(0, Math.min(bounds.height, rawPoint.y)),
     }
-    const nextSelection = {
+    showSelection({
       x: Math.min(start.x, point.x),
       y: Math.min(start.y, point.y),
       width: Math.abs(point.x - start.x),
       height: Math.abs(point.y - start.y),
-    }
-    selectionRef.current = nextSelection
-    setSelection(nextSelection)
+    })
   }
 
-  async function onPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+  function onPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
     const start = startRef.current
     const bounds = getImageBounds()
     const point = pointerPoint(event)
@@ -976,60 +979,42 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
         width: Math.abs(end.x - start.x),
         height: Math.abs(end.y - start.y),
       }
-      selectionRef.current = cropSelection
-      setSelection(cropSelection)
     }
     startRef.current = null
-    if (!cropSelection || !imageRef.current || !bounds) {
-      selectionRef.current = null
-      setSelection(null)
-      return
-    }
-    if (cropSelection.width < 10 || cropSelection.height < 10) {
-      selectionRef.current = null
-      setSelection(null)
-      return
-    }
+    showSelection(null)
     const image = imageRef.current
+    if (!cropSelection || !image || !bounds) return
+    if (cropSelection.width < 10 || cropSelection.height < 10) return
     const scaleX = image.naturalWidth / bounds.width
     const scaleY = image.naturalHeight / bounds.height
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.round(cropSelection.width * scaleX)
-    canvas.height = Math.round(cropSelection.height * scaleY)
+    const area = {
+      x: cropSelection.x * scaleX,
+      y: cropSelection.y * scaleY,
+      width: cropSelection.width * scaleX,
+      height: cropSelection.height * scaleY,
+    }
+    const id = crypto.randomUUID()
+    const showError = (error: unknown) => {
+      console.error('Could not create outfit crop', error)
+      setPendingCrops((current) => current.filter((crop) => crop.id !== id))
+      setCropError('Couldn’t crop the image. Please select the area again.')
+    }
     try {
-      const context = canvas.getContext('2d')
-      if (!context) throw new Error('Canvas context is unavailable')
-      context.drawImage(
-        image,
-        cropSelection.x * scaleX,
-        cropSelection.y * scaleY,
-        cropSelection.width * scaleX,
-        cropSelection.height * scaleY,
-        0,
-        0,
-        canvas.width,
-        canvas.height,
-      )
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92))
-      if (!blob) throw new Error('Canvas crop encoding failed')
-      const id = crypto.randomUUID()
-      const draft = { id, outfitId: outfit.id, blob, createdAt: Date.now() }
+      previewSourceRef.current ??= makePreviewSource(image)
+      const preview = makeCropPreview(image, previewSourceRef.current, area)
+      const draft = { id, outfitId: outfit.id, blob: cropImage(image, area), createdAt: Date.now() }
+      draft.blob.catch(showError)
       saveDraft({ ...draft, userId: currentUserId })
-      setPendingCrops((current) => [...current, { ...draft, preview: URL.createObjectURL(blob) }])
+      setPendingCrops((current) => [...current, { ...draft, preview }])
       setCropError(null)
     } catch (error) {
-      console.error('Could not create outfit crop', error)
-      setCropError('Couldn’t crop the image. Please select the area again.')
-    } finally {
-      selectionRef.current = null
-      setSelection(null)
+      showError(error)
     }
   }
 
   function onPointerCancel() {
     startRef.current = null
-    selectionRef.current = null
-    setSelection(null)
+    showSelection(null)
   }
 
   function saveCrop(crop: PendingCrop, categoryId: string) {
@@ -1221,23 +1206,17 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
         >
           <SignedImage
             imageRef={imageRef}
-            imageLoad={(image) => setImageRatio(image.naturalWidth / image.naturalHeight)}
+            imageLoad={onPhotoLoad}
             path={outfit.image_path}
             bucket="outfits"
             alt=""
             className="block max-sm:aspect-[var(--photo-ratio)] max-sm:w-[min(100%,calc(var(--photo-height)*var(--photo-ratio)))] max-sm:touch-none sm:h-full sm:w-full sm:object-contain"
           />
-          {selection && imageBounds && (
-            <div
-              className="pointer-events-none absolute border-2 border-white bg-white/20"
-              style={{
-                left: imageBounds.left + selection.x,
-                top: imageBounds.top + selection.y,
-                width: selection.width,
-                height: selection.height,
-              }}
-            />
-          )}
+          <div
+            ref={selectionBoxRef}
+            hidden
+            className="pointer-events-none absolute border-2 border-white bg-white/20"
+          />
         </div>
         <aside ref={cropsRef} className="min-w-0 scroll-mt-[115px] p-4 max-sm:empty:p-0">
           {cropError && <p role="alert" className="text-sm text-red-700">{cropError}</p>}
@@ -1798,7 +1777,7 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
         deleteDraft(draft.id)
         continue
       }
-      const crop: PendingCrop = { ...draft, preview: URL.createObjectURL(draft.blob) }
+      const crop: PendingCrop = { ...draft, blob: Promise.resolve(draft.blob), preview: URL.createObjectURL(draft.blob) }
       if (!item) {
         setPendingCrops((current) => current.some((entry) => entry.id === crop.id) ? current : [...current, crop])
       } else if (!isItemSaving(item.id)) {

@@ -30,18 +30,22 @@ function withStore<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) =>
 // Changes are written one after another, so a late write can't bring back a deleted draft.
 let lastWrite: Promise<unknown> = Promise.resolve()
 
-function write(work: (store: IDBObjectStore) => IDBRequest) {
+function write(action: () => Promise<unknown>) {
   lastWrite = lastWrite
-    .then(() => withStore('readwrite', work))
+    .then(action)
     .catch((error: unknown) => console.warn('Could not update the unfinished analysis', error))
 }
 
-export function saveDraft(draft: CropDraft) {
-  write((store) => store.put(draft))
+/** The picture may still be in the making: later changes wait for it. */
+export function saveDraft(draft: Omit<CropDraft, 'blob'> & { blob: Promise<Blob> }) {
+  write(async () => {
+    const blob = await draft.blob
+    await withStore('readwrite', (store) => store.put({ ...draft, blob }))
+  })
 }
 
 export function deleteDraft(id: string) {
-  write((store) => store.delete(id))
+  write(() => withStore('readwrite', (store) => store.delete(id)))
 }
 
 export async function loadDrafts(userId: string): Promise<CropDraft[]> {
