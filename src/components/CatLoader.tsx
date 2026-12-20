@@ -1,6 +1,6 @@
 import './CatLoader.css'
 
-/** A dancing kitten with a little bag. Appears after a short delay, so quick loads don't flash. */
+/** A kitten with coffee, swinging its bag and shuffling its feet. Appears after a short delay, so quick loads don't flash. */
 export default function CatLoader({ size = 150, label = 'Loading', showLabel = false, className = '' }: {
   /** Height in pixels. */
   size?: number

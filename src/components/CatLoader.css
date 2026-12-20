@@ -2,7 +2,7 @@
 
 /* One picture with 20 frames of the dance: 5 in a row, 4 rows. */
 .cat-dance {
-  aspect-ratio: 5 / 6;
+  aspect-ratio: 279 / 324;
   background: url('../assets/cat-dance.webp') 0 0 / 500% 400% no-repeat;
   animation:
     cat-columns 0.3s steps(5, jump-none) infinite,
