@@ -49,7 +49,9 @@ import EditableCategoryName from './components/EditableCategoryName'
 import MoveItemDialog from './components/MoveItemDialog'
 import IconPicker from './components/IconPicker'
 import { useCardRows } from './components/useCardRows'
+import { usePictureMeasures } from './components/usePictureMeasures'
 import { useZoomableGallery } from './components/useZoomableGallery'
+import { fillRows } from './lib/filledRows'
 import type { Size } from './lib/justifiedLayout'
 import type { Category, Item, Outfit, OutfitStatus } from './types'
 
@@ -1320,8 +1322,11 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
   )
 }
 
-function SortableLibraryItem({ item, expanded, actionsVisible, onShowActions, onExpand, onMove, onDelete, categoryName }: {
+function SortableLibraryItem({ item, size, onImageLoad, expanded, actionsVisible, onShowActions, onExpand, onMove, onDelete, categoryName }: {
   item: Item
+  /** Set on phones, where the pictures fill whole rows. */
+  size?: Size
+  onImageLoad: (image: HTMLImageElement) => void
   expanded: boolean
   actionsVisible: boolean
   onShowActions: () => void
@@ -1351,16 +1356,24 @@ function SortableLibraryItem({ item, expanded, actionsVisible, onShowActions, on
     <article
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={isDragging ? 'opacity-40' : ''}
+      className={`${isDragging ? 'opacity-40' : ''} ${size && expanded ? 'w-full' : ''}`}
     >
       <div
-        className="group relative inline-flex h-40 w-fit items-center sm:h-48"
+        className={`group relative flex items-center ${size ? '' : 'h-40 w-fit sm:h-48'}`}
+        style={size}
         {...attributes}
         {...listeners}
         onPointerDownCapture={(event) => { touchRef.current = event.pointerType === 'touch' }}
         onClick={() => { if (touchRef.current) onShowActions() }}
       >
-        <SignedImage path={item.image_path} bucket="item-crops" thumbnail alt={categoryName} className="block h-40 w-auto max-w-none rounded-lg object-contain sm:h-48" />
+        <SignedImage
+          path={item.image_path}
+          bucket="item-crops"
+          thumbnail={!size || fitsThumbnail(size.height)}
+          alt={categoryName}
+          imageLoad={onImageLoad}
+          className={`block rounded-lg ${size ? 'h-full w-full object-cover' : 'h-40 w-auto max-w-none object-contain sm:h-48'}`}
+        />
         {/* Touch screens have no hover: a tap shows the buttons. Hidden ones must not react to it. */}
         <div className={`absolute bottom-2 left-1 right-2 flex flex-wrap justify-end gap-1 transition ${
           actionsVisible
@@ -1403,6 +1416,34 @@ function SortableLibraryItem({ item, expanded, actionsVisible, onShowActions, on
         </div>
       )}
     </article>
+  )
+}
+
+const LIBRARY_GAP = 8
+
+/** The items of one category. On phones they fill whole rows, about three in each. */
+function LibraryItems({ items, expanded, renderItem }: {
+  items: Item[]
+  expanded: Set<string>
+  renderItem: (item: Item, size: Size | undefined, onImageLoad: (image: HTMLImageElement) => void) => React.ReactNode
+}) {
+  const { containerRef, containerWidth, ratios, reportImage } = usePictureMeasures(items.map((item) => item.image_path))
+  const sizes: Size[] = []
+  if (containerWidth > 0 && window.innerWidth < 640) {
+    // An expanded item takes a row of its own, so the rows before and after it are laid out separately.
+    let start = 0
+    items.forEach((item, index) => {
+      if (!expanded.has(item.id)) return
+      sizes.push(...fillRows(ratios.slice(start, index), containerWidth, LIBRARY_GAP))
+      sizes.push(...fillRows([ratios[index]], containerWidth, LIBRARY_GAP))
+      start = index + 1
+    })
+    sizes.push(...fillRows(ratios.slice(start), containerWidth, LIBRARY_GAP))
+  }
+  return (
+    <div ref={containerRef} className="flex flex-wrap items-start gap-2">
+      {items.map((item, index) => renderItem(item, sizes[index], (image) => reportImage(item.image_path, image)))}
+    </div>
   )
 }
 
@@ -1656,11 +1697,15 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
               >
                 {categoryItems.length > 0 && (
                   <SortableContext items={categoryItems.map((item) => item.id)} strategy={rectSortingStrategy}>
-                    <div className="flex flex-wrap items-start gap-2">
-                      {categoryItems.map((item) => (
+                    <LibraryItems
+                      items={categoryItems}
+                      expanded={expanded}
+                      renderItem={(item, size, onImageLoad) => (
                         <SortableLibraryItem
                           key={item.id}
                           item={item}
+                          size={size}
+                          onImageLoad={onImageLoad}
                           categoryName={category.name}
                           expanded={expanded.has(item.id)}
                           actionsVisible={actionsItemId === item.id}
@@ -1669,8 +1714,8 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
                           onMove={() => setItemToMove(item)}
                           onDelete={() => void deleteItem(item)}
                         />
-                      ))}
-                    </div>
+                      )}
+                    />
                   </SortableContext>
                 )}
               </SortableLibraryCategory>
