@@ -32,7 +32,8 @@ import { deleteDraft, getLastAnalysis, loadDrafts, saveDraft, setLastAnalysis } 
 import { isItemSaving, trackItemSave, waitForAllItemSaves, waitForItemSave } from './lib/itemSaves'
 import CatLoader from './components/CatLoader'
 import { startLoading, useIsLoading } from './lib/loading'
-import { forgetAllPictures, forgetOtherPictures, getPictureUrl, rememberPicture } from './lib/storage'
+import { forgetAllPictures, forgetOtherPictures, getPictureUrl, getThumbnailUrl, rememberPicture } from './lib/storage'
+import { THUMBNAIL_HEIGHT } from './lib/thumbnails'
 import AccountMenu from './components/AccountMenu'
 import AuthScreen from './components/AuthScreen'
 import DeviceMenu from './components/DeviceMenu'
@@ -74,9 +75,16 @@ function useAppNavigation() {
   return { tab, setTab, selectedStatus, setSelectedStatus }
 }
 
-function SignedImage({ path, bucket, className, alt, imageRef, imageLoad }: {
+// A light copy is enough for a picture of this height. Zoomed in pictures need the full one.
+function fitsThumbnail(height: number) {
+  return height * window.devicePixelRatio <= THUMBNAIL_HEIGHT * 1.1
+}
+
+function SignedImage({ path, bucket, thumbnail = false, className, alt, imageRef, imageLoad }: {
   path: string
   bucket: 'outfits' | 'item-crops'
+  /** Shows a light copy that opens faster. */
+  thumbnail?: boolean
   className?: string
   alt: string
   imageRef?: React.Ref<HTMLImageElement>
@@ -95,7 +103,8 @@ function SignedImage({ path, bucket, className, alt, imageRef, imageLoad }: {
   useEffect(() => {
     let active = true
     setError(false)
-    getPictureUrl(bucket, path)
+    const opening = thumbnail ? getThumbnailUrl(bucket, path) : getPictureUrl(bucket, path)
+    opening
       .then((value) => active && setUrl(value))
       .catch(() => {
         if (!active) return
@@ -103,7 +112,7 @@ function SignedImage({ path, bucket, className, alt, imageRef, imageLoad }: {
         finishLoadingRef.current()
       })
     return () => { active = false }
-  }, [path, bucket])
+  }, [path, bucket, thumbnail])
 
   if (error) return <div className={`bg-neutral-100 ${className ?? ''}`} />
   if (!url) return <div className={`animate-pulse bg-neutral-100 ${className ?? ''}`} />
@@ -166,6 +175,7 @@ function SortableOutfitCard({ outfit, size, actionsVisible, onShowActions, onIma
         <SignedImage
           path={outfit.image_path}
           bucket="outfits"
+          thumbnail={!size || fitsThumbnail(size.height)}
           alt=""
           imageLoad={onImageLoad}
           className="block h-full w-full object-cover"
@@ -690,6 +700,7 @@ function SortableSavedItem({ item, category, size, onImageLoad, onUpdateIcon, on
           <SignedImage
             path={item.image_path}
             bucket="item-crops"
+            thumbnail={!size || fitsThumbnail(size.height)}
             alt=""
             imageLoad={onImageLoad}
             className="block h-full w-auto max-w-full rounded-lg object-contain"
@@ -778,6 +789,39 @@ function startItemSave(
     }
   }
   trackItemSave(id, save())
+}
+
+// Long enough to see the button fill with green before the analysis closes.
+const FINISH_FILL_MS = 250
+
+function FinishButton({ onComplete, iconSize, className }: {
+  onComplete: () => void
+  iconSize: number
+  className: string
+}) {
+  const [filled, setFilled] = useState(false)
+  const timerRef = useRef<number | null>(null)
+
+  function finish() {
+    if (timerRef.current !== null) return
+    setFilled(true)
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null
+      onComplete()
+    }, FINISH_FILL_MS)
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={finish}
+      aria-label="Finish analysis"
+      title="Finish analysis"
+      className={`flex shrink-0 items-center justify-center rounded-full border-[2.5px] border-emerald-700 transition-colors duration-150 active:bg-emerald-700 active:text-white ${filled ? 'bg-emerald-700 text-white' : 'bg-white text-emerald-700 hover:bg-emerald-50'} ${className}`}
+    >
+      <Check size={iconSize} strokeWidth={2.5} />
+    </button>
+  )
 }
 
 function AnalysisView({ outfit, categories, setCategories, items, setItems, pendingCrops, setPendingCrops, onComplete }: {
@@ -1160,26 +1204,10 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
     <main className="-mt-3 flex flex-col bg-[#f7f7f5] max-sm:-mb-5 sm:min-h-[calc(100vh-190px)] lg:mt-0">
       {/* Phones: floats over the photo and sticks below the navigation without taking up space. */}
       <div className="pointer-events-none sticky top-[123px] z-10 flex h-0 justify-end sm:top-[118px] lg:hidden">
-        <button
-          type="button"
-          onClick={onComplete}
-          aria-label="Finish analysis"
-          title="Finish analysis"
-          className="pointer-events-auto flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-white shadow-md transition hover:bg-emerald-800"
-        >
-          <Check size={26} strokeWidth={2.5} />
-        </button>
+        <FinishButton onComplete={onComplete} iconSize={26} className="pointer-events-auto h-12 w-12 shadow-md" />
       </div>
       <header className="hidden h-12 shrink-0 items-center justify-end border-y border-neutral-200 px-3 lg:flex">
-        <button
-          type="button"
-          onClick={onComplete}
-          aria-label="Finish analysis"
-          title="Finish analysis"
-          className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-700 text-white shadow-sm transition hover:bg-emerald-800"
-        >
-          <Check size={22} strokeWidth={2.5} />
-        </button>
+        <FinishButton onComplete={onComplete} iconSize={22} className="h-9 w-9 shadow-sm" />
       </header>
       <div className="grid flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(700px,1fr)]">
         <div
@@ -1302,7 +1330,7 @@ function SortableLibraryItem({ item, expanded, actionsVisible, onShowActions, on
         onPointerDownCapture={(event) => { touchRef.current = event.pointerType === 'touch' }}
         onClick={() => { if (touchRef.current) onShowActions() }}
       >
-        <SignedImage path={item.image_path} bucket="item-crops" alt={categoryName} className="block h-40 w-auto max-w-none rounded-lg object-contain sm:h-48" />
+        <SignedImage path={item.image_path} bucket="item-crops" thumbnail alt={categoryName} className="block h-40 w-auto max-w-none rounded-lg object-contain sm:h-48" />
         {/* Touch screens have no hover: a tap shows the buttons. Hidden ones must not react to it. */}
         <div className={`absolute bottom-2 left-1 right-2 flex flex-wrap justify-end gap-1 transition ${
           actionsVisible
@@ -1778,12 +1806,10 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
         startItemSave(crop, item, sortOrder, setItems, setPendingCrops)
       }
     }
-    if (userId !== LOCAL_USER_ID) {
-      void forgetOtherPictures([
-        ...((outfitData as Outfit[]) ?? []).map((outfit) => ({ bucket: 'outfits' as const, path: outfit.image_path })),
-        ...((itemData as Item[]) ?? []).map((item) => ({ bucket: 'item-crops' as const, path: item.image_path })),
-      ])
-    }
+    void forgetOtherPictures(userId, [
+      ...loadedOutfits.map((outfit) => ({ bucket: 'outfits' as const, path: outfit.image_path })),
+      ...loadedItems.map((item) => ({ bucket: 'item-crops' as const, path: item.image_path })),
+    ])
   }, [userId])
 
   useEffect(() => {
