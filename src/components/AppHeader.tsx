@@ -6,7 +6,7 @@ export default function AppHeader({ onHome, onAddPhoto, children }: {
   children?: React.ReactNode
 }) {
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-neutral-200 bg-[#f7f7f5]/95 px-4 backdrop-blur sm:border-b md:px-6">
+    <header className="sticky top-0 z-20 flex h-12 items-center justify-between border-neutral-200 bg-[#f7f7f5]/95 px-4 backdrop-blur sm:h-14 sm:border-b md:px-6">
       <button type="button" onClick={onHome}>
         <span className="text-2xl font-bold tracking-tight sm:text-lg">outfeeder</span>
       </button>

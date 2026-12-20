@@ -792,7 +792,8 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
 }) {
   const imageRef = useRef<HTMLImageElement>(null)
   const imagePanelRef = useRef<HTMLDivElement>(null)
-  const [imageReady, setImageReady] = useState(false)
+  const [imageRatio, setImageRatio] = useState<number | null>(null)
+  const imageReady = imageRatio !== null
   const [imageBounds, setImageBounds] = useState<{
     left: number
     top: number
@@ -804,7 +805,20 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
   const selectionRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null)
   const startRef = useRef<{ x: number; y: number } | null>(null)
   const lastSaveRef = useRef(0)
+  const cropsRef = useRef<HTMLElement>(null)
   const pending = pendingCrops.filter((crop) => crop.outfitId === outfit.id)
+  const pendingCount = pending.length
+  const lastPendingCountRef = useRef(pendingCount)
+
+  // On phones the photo fills the screen: go down to the categories after cutting out an item,
+  // and back to the photo once everything is sorted.
+  useEffect(() => {
+    const lastCount = lastPendingCountRef.current
+    lastPendingCountRef.current = pendingCount
+    if (lastCount === pendingCount || window.innerWidth >= 640) return
+    if (pendingCount > lastCount) cropsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    else if (pendingCount === 0) window.scrollTo({ top: 0, behavior: 'smooth' })
+  }, [pendingCount])
   const saved = sortByOutfitOrder(items.filter((item) => item.source_outfit_id === outfit.id))
   const [cropError, setCropError] = useState<string | null>(null)
   const [categoryError, setCategoryError] = useState<string | null>(null)
@@ -1132,15 +1146,20 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
   const featuredCrop = pending[pending.length - 1]
   const otherPendingCrops = pending.slice(0, -1).reverse()
   const displayedItems = [...saved].reverse()
+  // Phones: the photo takes the rest of the screen, minus a strip that shows there are items below it.
+  const photoVariables = {
+    '--photo-ratio': imageRatio ?? 0.6,
+    '--photo-height': `calc(100dvh - ${pending.length + saved.length > 0 ? 171 : 131}px)`,
+  } as React.CSSProperties
   const cardRows = useCardRows(displayedItems.map((item) => ({
     imagePath: item.image_path,
     label: categories.find((entry) => entry.id === item.category_id)?.name ?? '',
   })))
 
   return (
-    <main className="-mt-3 flex min-h-[calc(100vh-190px)] flex-col bg-[#f7f7f5] lg:mt-0">
+    <main className="-mt-3 flex flex-col bg-[#f7f7f5] max-sm:-mb-5 sm:min-h-[calc(100vh-190px)] lg:mt-0">
       {/* Phones: floats over the photo and sticks below the navigation without taking up space. */}
-      <div className="pointer-events-none sticky top-[139px] z-10 flex h-0 justify-end sm:top-[118px] lg:hidden">
+      <div className="pointer-events-none sticky top-[123px] z-10 flex h-0 justify-end sm:top-[118px] lg:hidden">
         <button
           type="button"
           onClick={onComplete}
@@ -1165,7 +1184,8 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
       <div className="grid flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(700px,1fr)]">
         <div
           ref={imagePanelRef}
-          className="relative flex h-[42vh] min-h-[220px] min-w-0 touch-none items-center justify-center overflow-hidden border-b border-neutral-200 lg:h-[calc(100vh-240px)] lg:min-h-[320px] lg:border-b-0 lg:border-r"
+          style={photoVariables}
+          className="relative flex min-w-0 items-center justify-center overflow-hidden border-b border-neutral-200 sm:h-[42vh] sm:min-h-[220px] sm:touch-none lg:h-[calc(100vh-240px)] lg:min-h-[320px] lg:border-b-0 lg:border-r"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -1173,11 +1193,11 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
         >
           <SignedImage
             imageRef={imageRef}
-            imageLoad={() => setImageReady(true)}
+            imageLoad={(image) => setImageRatio(image.naturalWidth / image.naturalHeight)}
             path={outfit.image_path}
             bucket="outfits"
             alt=""
-            className="block h-full w-full object-contain"
+            className="block max-sm:aspect-[var(--photo-ratio)] max-sm:w-[min(100%,calc(var(--photo-height)*var(--photo-ratio)))] max-sm:touch-none sm:h-full sm:w-full sm:object-contain"
           />
           {selection && imageBounds && (
             <div
@@ -1191,7 +1211,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
             />
           )}
         </div>
-        <aside className="min-w-0 p-4">
+        <aside ref={cropsRef} className="min-w-0 scroll-mt-[115px] p-4 max-sm:empty:p-0">
           {cropError && <p role="alert" className="text-sm text-red-700">{cropError}</p>}
           {categoryError && <p role="alert" className="mb-2 text-xs text-red-700">{categoryError}</p>}
           {featuredCrop && (
