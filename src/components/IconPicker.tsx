@@ -1,20 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
 import CategoryIcon from './CategoryIcon'
 import { CATEGORY_ICONS, resolveCategoryIconId } from './categoryIcons'
+import { useHold } from './useHold'
 
 const POPUP_WIDTH = 420
 const VIEWPORT_MARGIN = 8
 
-export default function IconPicker({ iconKey, label, onSelect, iconClassName, buttonClassName }: {
+export default function IconPicker({ iconKey, label, onSelect, opensOn = 'hold', onTap, holdAreaRef, iconClassName, buttonClassName }: {
   iconKey?: string | null
   label: string
   onSelect: (iconKey: string | null) => void
+  /** With `hold`, a short tap calls `onTap` instead of opening the icons. */
+  opensOn?: 'hold' | 'tap'
+  onTap?: () => void
+  /** A bigger area around the icon that can be held too. */
+  holdAreaRef?: React.RefObject<HTMLElement | null>
   iconClassName?: string
   buttonClassName?: string
 }) {
   const [open, setOpen] = useState(false)
   const [popupOffset, setPopupOffset] = useState(0)
   const rootRef = useRef<HTMLDivElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
   const selectedIconId = resolveCategoryIconId(iconKey)
 
   useEffect(() => {
@@ -51,6 +58,8 @@ export default function IconPicker({ iconKey, label, onSelect, iconClassName, bu
     setOpen((value) => !value)
   }
 
+  useHold(holdAreaRef ?? buttonRef, opensOn === 'hold', () => { if (!open) toggleOpen() })
+
   return (
     <div
       ref={rootRef}
@@ -58,12 +67,18 @@ export default function IconPicker({ iconKey, label, onSelect, iconClassName, bu
       onClick={(event) => event.stopPropagation()}
     >
       <button
+        ref={buttonRef}
         type="button"
+        title={opensOn === 'hold' ? 'Hold to change the icon' : undefined}
         aria-label={`Change icon: ${label}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={toggleOpen}
-        className={`flex ${buttonClassName ?? 'h-8 w-8'} items-center justify-center rounded-sm hover:bg-neutral-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500`}
+        onClick={(event) => {
+          // The keyboard has no hold (its clicks have no count), so it opens the icons directly.
+          if (opensOn === 'tap' || open || event.detail === 0) toggleOpen()
+          else onTap?.()
+        }}
+        className={`flex ${buttonClassName ?? 'h-8 w-8'} select-none items-center justify-center rounded-sm hover:bg-neutral-100 [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500`}
       >
         <CategoryIcon iconKey={iconKey} className={iconClassName ?? 'h-7 w-7'} />
       </button>

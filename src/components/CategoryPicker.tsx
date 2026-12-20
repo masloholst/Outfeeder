@@ -33,13 +33,15 @@ function SortableCategoryCell({ category, draggedRef, onSelect, onUpdateIcon }: 
     data: { type: 'category' },
   })
 
+  const cellRef = useRef<HTMLDivElement | null>(null)
+
   function selectIfClick() {
     if (!draggedRef.current) onSelect()
   }
 
   return (
     <div
-      ref={setNodeRef}
+      ref={(element) => { cellRef.current = element; setNodeRef(element) }}
       {...attributes}
       {...listeners}
       role="group"
@@ -54,7 +56,7 @@ function SortableCategoryCell({ category, draggedRef, onSelect, onUpdateIcon }: 
         opacity: isDragging ? 0.3 : 1,
         touchAction: 'pan-y',
       }}
-      className={`relative flex h-[66px] min-w-0 flex-col items-center justify-center rounded-[4px] border px-1 text-center transition-colors ${
+      className={`relative flex h-[66px] min-w-0 select-none flex-col items-center justify-center rounded-[4px] border px-1 text-center transition-colors [-webkit-touch-callout:none] ${
         isOver
           ? 'z-10 border-emerald-500 bg-emerald-50'
           : 'border-neutral-200 bg-white hover:border-neutral-300 active:border-emerald-600 active:bg-emerald-50 active:ring-2 active:ring-inset active:ring-emerald-600'
@@ -65,6 +67,8 @@ function SortableCategoryCell({ category, draggedRef, onSelect, onUpdateIcon }: 
         label={category.name}
         iconClassName="h-7 w-7"
         onSelect={onUpdateIcon}
+        onTap={selectIfClick}
+        holdAreaRef={cellRef}
       />
       <button
         type="button"
@@ -139,6 +143,7 @@ function NewCategoryCell({ categories, onCreate, onUpdateIcon }: {
         label="new category"
         iconClassName="h-7 w-7"
         onSelect={setIconKey}
+        opensOn="tap"
       />
       <input
         value={name}

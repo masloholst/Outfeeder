@@ -1,26 +1,32 @@
-/* One second is two steps. The body bobs once per step, everything else follows the legs. */
+/* The kitten sways from side to side. The boots stay in place: the legs lean from the floor up. */
 .cat-loader { animation: cat-appear 0.2s 0.25s both; }
-.cat-leg { transform-origin: 72px 100px; animation: cat-step 1s ease-in-out infinite; }
-.cat-leg-far { animation-delay: -0.5s; }
-.cat-walker { animation: cat-bob 0.5s ease-in-out infinite; }
-.cat-head { transform-origin: 73px 70px; animation: cat-sway 1s ease-in-out infinite alternate; }
-.cat-tail { transform-origin: 58px 103px; animation: cat-tail 1s ease-in-out infinite alternate; }
-.cat-bag-arm { transform-origin: 60px 77px; animation: cat-bag 1s ease-in-out infinite; }
-.cat-cup-arm { transform-origin: 84px 77px; animation: cat-cup 1s ease-in-out infinite; }
+.cat-legs, .cat-body, .cat-head, .cat-tail, .cat-arm-left, .cat-arm-right {
+  animation: 0.55s ease-in-out infinite alternate;
+}
+.cat-legs { transform-origin: 75px 138px; animation-name: cat-lean; }
+.cat-body { transform-origin: 75px 108px; animation-name: cat-sway; }
+.cat-head { transform-origin: 75px 70px; animation-name: cat-nod; }
+.cat-tail { transform-origin: 88px 104px; animation-name: cat-tail; }
+.cat-arm-left { transform-origin: 62px 78px; animation-name: cat-arm-left; }
+.cat-arm-right { transform-origin: 88px 78px; animation-name: cat-arm-right; }
+.cat-glasses { animation: cat-glasses 4.4s ease-in-out infinite; }
 .cat-steam { animation: cat-steam 1.4s ease-out infinite; }
-.cat-ground { animation: cat-ground 0.5s linear infinite; }
 
 @keyframes cat-appear { from { opacity: 0; } }
-/* Planted from front to back, then lifted to the front again. */
-@keyframes cat-step {
-  0%, 100% { transform: rotate(-21deg); }
-  50% { transform: rotate(21deg); }
-  75% { transform: translateY(-5px) rotate(4deg); }
+/* The hips are 30 units above the floor: an 11 degree lean moves them by 6 units. */
+@keyframes cat-lean { from { transform: skewX(11deg); } to { transform: skewX(-11deg); } }
+@keyframes cat-sway {
+  from { transform: translateX(-6px) rotate(4deg); }
+  50% { transform: translateY(1.5px); }
+  to { transform: translateX(6px) rotate(-4deg); }
 }
-@keyframes cat-bob { 0%, 100% { transform: translateY(1.5px); } 50% { transform: translateY(-1.5px); } }
-@keyframes cat-sway { from { transform: rotate(-3deg); } to { transform: rotate(3deg); } }
-@keyframes cat-tail { from { transform: rotate(-6deg); } to { transform: rotate(8deg); } }
-@keyframes cat-bag { 0%, 100% { transform: rotate(5deg); } 50% { transform: rotate(-6deg); } }
-@keyframes cat-cup { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(2deg); } }
-@keyframes cat-steam { from { opacity: 0; transform: translateY(3px); } 40% { opacity: 0.55; } to { opacity: 0; transform: translateY(-4px); } }
-@keyframes cat-ground { to { stroke-dashoffset: 26; } }
+@keyframes cat-nod { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
+@keyframes cat-tail { from { transform: rotate(-8deg); } to { transform: rotate(8deg); } }
+@keyframes cat-arm-left { from { transform: rotate(14deg); } to { transform: rotate(-10deg); } }
+@keyframes cat-arm-right { from { transform: rotate(10deg); } to { transform: rotate(0deg); } }
+/* Sunglasses go up to the forehead and back, so the eyes are seen too. */
+@keyframes cat-glasses {
+  0%, 42%, 100% { transform: none; }
+  50%, 92% { transform: translateY(-15px); }
+}
+@keyframes cat-steam { from { opacity: 0; transform: translateY(3px); } 40% { opacity: 0.6; } to { opacity: 0; transform: translateY(-4px); } }
