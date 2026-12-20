@@ -194,9 +194,7 @@ function SortableOutfitCard({ outfit, size, actionsVisible, onShowActions, onIma
         aria-label="Delete outfit"
         title="Delete"
         onClick={(event) => { event.stopPropagation(); onDelete() }}
-        className={`absolute top-2 flex h-9 w-9 items-center justify-center rounded-full bg-white/95 shadow-sm transition ${
-          outfit.status === 'outfits' ? 'left-2' : 'right-2'
-        } ${actionsClass}`}
+        className={`absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-white/95 shadow-sm transition ${actionsClass}`}
       >
         <Trash2 size={16} />
       </button>
@@ -206,7 +204,7 @@ function SortableOutfitCard({ outfit, size, actionsVisible, onShowActions, onIma
           aria-label="Move to In progress"
           title="Move to In progress"
           onClick={(event) => { event.stopPropagation(); onStartProcessing() }}
-          className={`absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500 text-white shadow-md transition hover:scale-105 hover:bg-emerald-600 ${actionsClass}`}
+          className={`absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500 text-white shadow-md transition hover:scale-105 hover:bg-emerald-600 ${actionsClass}`}
         >
           <ArrowRight size={18} strokeWidth={2.5} />
         </button>
