@@ -5,7 +5,6 @@ import {
   DndContext,
   KeyboardSensor,
   MouseSensor,
-  PointerSensor,
   TouchSensor,
   closestCenter,
   rectIntersection,
@@ -19,15 +18,15 @@ import {
   arrayMove,
   rectSortingStrategy,
   sortableKeyboardCoordinates,
-  verticalListSortingStrategy,
   useSortable,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ArrowRight, Check, FolderInput, GripVertical, ImagePlus, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
+import { ArrowRight, Check, ChevronUp, FolderInput, GripVertical, ImagePlus, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
 import { backend, currentUserId, selectBackend } from './lib/backend'
 import { getErrorMessage } from './lib/errors'
 import { LOCAL_USER_ID } from './lib/localBackend'
 import { supabase } from './lib/supabase'
+import { GripSensor } from './lib/gripSensor'
 import { deleteDraft, getLastAnalysis, loadDrafts, saveDraft, setLastAnalysis } from './lib/cropDrafts'
 import { isItemSaving, trackItemSave, waitForAllItemSaves, waitForItemSave } from './lib/itemSaves'
 import CatLoader from './components/CatLoader'
@@ -1452,9 +1451,14 @@ function LibraryItems({ items, scale, expanded, renderItem }: {
   )
 }
 
-function SortableLibraryCategory({ category, count, isNameTaken, onRename, onUpdateIcon, onDelete, children }: {
+const PREVIEW_COUNT = 4
+
+/** A category is a small tile with its first items. A tap opens it across the whole width. */
+function SortableLibraryCategory({ category, items, open, onToggle, isNameTaken, onRename, onUpdateIcon, onDelete, children }: {
   category: Category
-  count: number
+  items: Item[]
+  open: boolean
+  onToggle: () => void
   isNameTaken: (name: string) => boolean
   onRename: (name: string) => void
   onUpdateIcon: (iconKey: string | null) => void
@@ -1470,50 +1474,130 @@ function SortableLibraryCategory({ category, count, isNameTaken, onRename, onUpd
     transition,
     isDragging,
   } = useSortable({ id: category.id, data: { type: 'category' } })
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const wasOpenRef = useRef(open)
+
+  // Opening and closing changes the height of the page, so keep the category in view.
+  useEffect(() => {
+    if (wasOpenRef.current === open) return
+    wasOpenRef.current = open
+    // The rows of an open category are measured first, so wait until they are on the screen.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => sectionRef.current?.scrollIntoView({ block: open ? 'start' : 'nearest' }))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [open])
+
+  const previewItems = items.slice(0, PREVIEW_COUNT)
 
   return (
     <section
-      ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.4 : 1 }}
-      className="mb-10 border-t border-neutral-300 pt-3"
+      ref={(element) => { sectionRef.current = element; setNodeRef(element) }}
+      aria-label={category.name}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      // The whole tile can be held and dragged. In an open category only the grip moves it.
+      {...(open ? {} : listeners)}
+      onClick={open ? undefined : (event) => {
+        if (event.target instanceof Element && event.target.closest('button, [role="dialog"]')) return
+        onToggle()
+      }}
+      className={`min-w-0 scroll-mb-4 scroll-mt-[123px] rounded-xl border border-neutral-300 bg-white/70 p-2 shadow-sm ${
+        open ? 'col-span-full' : 'cursor-pointer select-none [-webkit-touch-callout:none] hover:border-neutral-400'
+      } ${isDragging ? 'relative z-10 opacity-60 shadow-lg' : ''}`}
     >
-      <div className="mb-3 flex items-center justify-between">
-        <div className="flex items-center gap-1">
-          <button
-            ref={setActivatorNodeRef}
-            type="button"
-            aria-label={`Move category ${category.name}`}
-            title="Drag to reorder category"
-            className="touch-none cursor-grab text-neutral-400 hover:text-neutral-700 active:cursor-grabbing"
-            {...attributes}
-            {...listeners}
-          >
-            <GripVertical size={16} />
-          </button>
-          <IconPicker
-            iconKey={category.icon_key}
-            label={category.name}
-            iconClassName="h-6 w-6"
-            onSelect={onUpdateIcon}
-          />
-          <EditableCategoryName name={category.name} isTaken={isNameTaken} onRename={onRename} />
-        </div>
-        <div className="flex items-center gap-1">
+      <div className={`flex items-center ${
+        open ? 'sticky top-[115px] z-10 -mx-2 -mt-2 mb-1 gap-1 rounded-t-xl bg-[#fbfbfa] p-2 sm:top-[102px]' : 'mb-1.5'
+      }`}>
+        {open && (
           <button
             type="button"
-            onClick={onDelete}
-            aria-label={`Delete category ${category.name}`}
-            title="Delete category"
-            className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-400 transition hover:bg-neutral-200 hover:text-red-600"
+            onClick={onToggle}
+            aria-expanded
+            aria-label={`Collapse category ${category.name}`}
+            title="Collapse category"
+            className="mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-neutral-300 bg-white text-emerald-700 transition hover:border-emerald-700"
           >
-            <Trash2 size={15} strokeWidth={1.6} />
+            <ChevronUp size={20} strokeWidth={2} />
           </button>
-          <span className="min-w-4 text-right text-xs text-neutral-400">{count}</span>
+        )}
+        <button
+          ref={setActivatorNodeRef}
+          type="button"
+          data-grip
+          aria-label={`Move category ${category.name}`}
+          title="Drag to reorder category"
+          className="-my-1 -ml-1 flex h-10 w-6 shrink-0 touch-none cursor-grab items-center justify-center text-neutral-400 hover:text-neutral-700 active:cursor-grabbing"
+          {...attributes}
+          {...(open ? listeners : {})}
+        >
+          <GripVertical size={16} />
+        </button>
+        <IconPicker
+          iconKey={category.icon_key}
+          label={category.name}
+          iconClassName="h-6 w-6"
+          buttonClassName="h-7 w-7 shrink-0"
+          onSelect={onUpdateIcon}
+          onTap={open ? undefined : onToggle}
+        />
+        <div className="min-w-0 flex-1">
+          {open ? (
+            <EditableCategoryName name={category.name} isTaken={isNameTaken} onRename={onRename} />
+          ) : (
+            <h2 className="min-w-0 text-sm font-medium">
+              <button
+                type="button"
+                onClick={onToggle}
+                aria-expanded={false}
+                title={category.name}
+                className="block w-full truncate px-1 text-left"
+              >
+                {category.name}
+              </button>
+            </h2>
+          )}
         </div>
+        {open && <span className="min-w-4 text-right text-xs text-neutral-400">{items.length}</span>}
+        <button
+          type="button"
+          onClick={onDelete}
+          aria-label={`Delete category ${category.name}`}
+          title="Delete category"
+          className={`flex h-7 shrink-0 items-center justify-center rounded-full text-neutral-400 transition hover:bg-neutral-200 hover:text-red-600 ${open ? 'w-7' : 'w-6'}`}
+        >
+          <Trash2 size={15} strokeWidth={1.6} />
+        </button>
       </div>
-      {children}
+      {open ? children : (
+        <div className="grid grid-cols-2 gap-1">
+          {Array.from({ length: PREVIEW_COUNT }, (_, index) => (
+            <div key={previewItems[index]?.id ?? index} className="aspect-square overflow-hidden rounded-lg bg-neutral-100">
+              {previewItems[index] && (
+                <SignedImage
+                  path={previewItems[index].image_path}
+                  bucket="item-crops"
+                  thumbnail
+                  alt=""
+                  className="block h-full w-full object-cover"
+                />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   )
+}
+
+// A dragged category only looks for other categories, and an item for items of its own category.
+const detectLibraryCollision: CollisionDetection = (args) => {
+  const dragged = args.active.data.current
+  return closestCenter({
+    ...args,
+    droppableContainers: args.droppableContainers.filter(({ data }) =>
+      data.current?.type === dragged?.type && data.current?.categoryId === dragged?.categoryId
+    ),
+  })
 }
 
 function LibraryView({ categories, setCategories, items, setItems, onSelectStatus }: {
@@ -1528,12 +1612,18 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
   const [categoryToDelete, setCategoryToDelete] = useState<Category | null>(null)
   const [itemToMove, setItemToMove] = useState<Item | null>(null)
   const [actionsItemId, setActionsItemId] = useState<string | null>(null)
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+  const [openIds, setOpenIds] = useState<Set<string>>(new Set())
+  const sensors = useSensors(
+    useSensor(GripSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+  )
   const galleryRef = useRef<HTMLDivElement>(null)
   const scale = usePinchZoom(galleryRef, () => {
     const width = galleryRef.current?.clientWidth
-    if (!width || !isPhoneWidth()) return null
-    return getMaxFillScale(items.map((item) => getPictureRatio(item.image_path)), width, LIBRARY_GAP)
+    const openItems = items.filter((item) => openIds.has(item.category_id))
+    if (!width || !isPhoneWidth() || openItems.length === 0) return null
+    return getMaxFillScale(openItems.map((item) => getPictureRatio(item.image_path)), width, LIBRARY_GAP)
   })
 
   async function deleteItem(item: Item) {
@@ -1653,6 +1743,15 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
     ))
   }
 
+  function toggleOpen(id: string) {
+    setOpenIds((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
   function toggleExpanded(id: string) {
     setExpanded((current) => {
       const next = new Set(current)
@@ -1687,53 +1786,57 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
         />
       )}
       <div ref={galleryRef} className="min-h-[70vh] max-sm:touch-pan-y [overflow-anchor:none]">
-        <DndContext sensors={sensors} onDragEnd={(event) => void onDragEnd(event)}>
-          <SortableContext items={categories.map((category) => category.id)} strategy={verticalListSortingStrategy}>
-            {categories.map((category) => {
-              const categoryItems = items
-                .filter((item) => item.category_id === category.id)
-                .sort((a, b) => a.sort_order - b.sort_order)
-              return (
-                <SortableLibraryCategory
-                  key={category.id}
-                  category={category}
-                  count={categoryItems.length}
-                  isNameTaken={(name) => categories.some((entry) =>
-                    entry.id !== category.id && entry.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
-                  )}
-                  onRename={(name) => void updateCategory(category, { name }, 'Couldn’t rename the category.')}
-                  onUpdateIcon={(iconKey) =>
-                    void updateCategory(category, { icon_key: iconKey }, 'Couldn’t save the category icon.')
-                  }
-                  onDelete={() => setCategoryToDelete(category)}
-                >
-                  {categoryItems.length > 0 && (
-                    <SortableContext items={categoryItems.map((item) => item.id)} strategy={rectSortingStrategy}>
-                      <LibraryItems
-                        items={categoryItems}
-                        scale={scale}
-                        expanded={expanded}
-                        renderItem={(item, size, onImageLoad) => (
-                          <SortableLibraryItem
-                            key={item.id}
-                            item={item}
-                            size={size}
-                            onImageLoad={onImageLoad}
-                            categoryName={category.name}
-                            expanded={expanded.has(item.id)}
-                            actionsVisible={actionsItemId === item.id}
-                            onShowActions={() => setActionsItemId(item.id)}
-                            onExpand={() => toggleExpanded(item.id)}
-                            onMove={() => setItemToMove(item)}
-                            onDelete={() => void deleteItem(item)}
-                          />
-                        )}
-                      />
-                    </SortableContext>
-                  )}
-                </SortableLibraryCategory>
-              )
-            })}
+        <DndContext sensors={sensors} collisionDetection={detectLibraryCollision} onDragEnd={(event) => void onDragEnd(event)}>
+          <SortableContext items={categories.map((category) => category.id)} strategy={rectSortingStrategy}>
+            <div className="grid grid-flow-row-dense grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+              {categories.map((category) => {
+                const categoryItems = items
+                  .filter((item) => item.category_id === category.id)
+                  .sort((a, b) => a.sort_order - b.sort_order)
+                return (
+                  <SortableLibraryCategory
+                    key={category.id}
+                    category={category}
+                    items={categoryItems}
+                    open={openIds.has(category.id)}
+                    onToggle={() => toggleOpen(category.id)}
+                    isNameTaken={(name) => categories.some((entry) =>
+                      entry.id !== category.id && entry.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
+                    )}
+                    onRename={(name) => void updateCategory(category, { name }, 'Couldn’t rename the category.')}
+                    onUpdateIcon={(iconKey) =>
+                      void updateCategory(category, { icon_key: iconKey }, 'Couldn’t save the category icon.')
+                    }
+                    onDelete={() => setCategoryToDelete(category)}
+                  >
+                    {categoryItems.length > 0 && (
+                      <SortableContext items={categoryItems.map((item) => item.id)} strategy={rectSortingStrategy}>
+                        <LibraryItems
+                          items={categoryItems}
+                          scale={scale}
+                          expanded={expanded}
+                          renderItem={(item, size, onImageLoad) => (
+                            <SortableLibraryItem
+                              key={item.id}
+                              item={item}
+                              size={size}
+                              onImageLoad={onImageLoad}
+                              categoryName={category.name}
+                              expanded={expanded.has(item.id)}
+                              actionsVisible={actionsItemId === item.id}
+                              onShowActions={() => setActionsItemId(item.id)}
+                              onExpand={() => toggleExpanded(item.id)}
+                              onMove={() => setItemToMove(item)}
+                              onDelete={() => void deleteItem(item)}
+                            />
+                          )}
+                        />
+                      </SortableContext>
+                    )}
+                  </SortableLibraryCategory>
+                )
+              })}
+            </div>
           </SortableContext>
         </DndContext>
       </div>
