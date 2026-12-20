@@ -1,32 +1,14 @@
-/* The kitten sways from side to side. The boots stay in place: the legs lean from the floor up. */
 .cat-loader { animation: cat-appear 0.2s 0.25s both; }
-.cat-legs, .cat-body, .cat-head, .cat-tail, .cat-arm-left, .cat-arm-right {
-  animation: 0.55s ease-in-out infinite alternate;
+
+/* One picture with 20 frames of the dance: 5 in a row, 4 rows. */
+.cat-dance {
+  aspect-ratio: 5 / 6;
+  background: url('../assets/cat-dance.webp') 0 0 / 500% 400% no-repeat;
+  animation:
+    cat-columns 0.3s steps(5, jump-none) infinite,
+    cat-rows 1.2s steps(4, jump-none) infinite;
 }
-.cat-legs { transform-origin: 75px 138px; animation-name: cat-lean; }
-.cat-body { transform-origin: 75px 108px; animation-name: cat-sway; }
-.cat-head { transform-origin: 75px 70px; animation-name: cat-nod; }
-.cat-tail { transform-origin: 88px 104px; animation-name: cat-tail; }
-.cat-arm-left { transform-origin: 62px 78px; animation-name: cat-arm-left; }
-.cat-arm-right { transform-origin: 88px 78px; animation-name: cat-arm-right; }
-.cat-glasses { animation: cat-glasses 4.4s ease-in-out infinite; }
-.cat-steam { animation: cat-steam 1.4s ease-out infinite; }
 
 @keyframes cat-appear { from { opacity: 0; } }
-/* The hips are 30 units above the floor: an 11 degree lean moves them by 6 units. */
-@keyframes cat-lean { from { transform: skewX(11deg); } to { transform: skewX(-11deg); } }
-@keyframes cat-sway {
-  from { transform: translateX(-6px) rotate(4deg); }
-  50% { transform: translateY(1.5px); }
-  to { transform: translateX(6px) rotate(-4deg); }
-}
-@keyframes cat-nod { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
-@keyframes cat-tail { from { transform: rotate(-8deg); } to { transform: rotate(8deg); } }
-@keyframes cat-arm-left { from { transform: rotate(14deg); } to { transform: rotate(-10deg); } }
-@keyframes cat-arm-right { from { transform: rotate(10deg); } to { transform: rotate(0deg); } }
-/* Sunglasses go up to the forehead and back, so the eyes are seen too. */
-@keyframes cat-glasses {
-  0%, 42%, 100% { transform: none; }
-  50%, 92% { transform: translateY(-15px); }
-}
-@keyframes cat-steam { from { opacity: 0; transform: translateY(3px); } 40% { opacity: 0.6; } to { opacity: 0; transform: translateY(-4px); } }
+@keyframes cat-columns { from { background-position-x: 0; } to { background-position-x: 100%; } }
+@keyframes cat-rows { from { background-position-y: 0; } to { background-position-y: 100%; } }

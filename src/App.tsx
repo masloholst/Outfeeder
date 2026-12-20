@@ -580,7 +580,7 @@ function OutfitsView({
       {uploadingCount > 0 && (
         <CatLoader
           showLabel
-          size={96}
+          size={120}
           label={uploadingCount === 1 ? 'Adding photo' : `Adding ${uploadingCount} photos`}
           className="pointer-events-none fixed bottom-6 left-1/2 z-30 -translate-x-1/2 rounded-2xl border border-neutral-200 bg-white/90 px-6 py-3 shadow-lg"
         />
