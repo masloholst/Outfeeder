@@ -156,6 +156,10 @@ function SortableOutfitCard({ outfit, size, actionsVisible, onShowActions, onIma
     else onOpen()
   }
 
+  const actionsClass = actionsVisible
+    ? ''
+    : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100'
+
   return (
     <article
       ref={setNodeRef}
@@ -185,34 +189,28 @@ function SortableOutfitCard({ outfit, size, actionsVisible, onShowActions, onIma
           className="block h-full w-full object-cover"
         />
       </button>
-      <div
-        className={`absolute right-2 top-2 flex flex-col gap-1 transition ${
-          actionsVisible
-            ? 'opacity-100'
-            : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100'
-        }`}
+      <button
+        type="button"
+        aria-label="Delete outfit"
+        title="Delete"
+        onClick={(event) => { event.stopPropagation(); onDelete() }}
+        className={`absolute top-2 flex h-9 w-9 items-center justify-center rounded-full bg-white/95 shadow-sm transition ${
+          outfit.status === 'outfits' ? 'left-2' : 'right-2'
+        } ${actionsClass}`}
       >
+        <Trash2 size={16} />
+      </button>
+      {outfit.status === 'outfits' && (
         <button
           type="button"
-          aria-label="Delete outfit"
-          title="Delete"
-          onClick={(event) => { event.stopPropagation(); onDelete() }}
-          className="rounded-full bg-white/95 p-2 shadow-sm"
+          aria-label="Move to In progress"
+          title="Move to In progress"
+          onClick={(event) => { event.stopPropagation(); onStartProcessing() }}
+          className={`absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500 text-white shadow-md transition hover:scale-105 hover:bg-emerald-600 ${actionsClass}`}
         >
-          <Trash2 size={14} />
+          <ArrowRight size={18} strokeWidth={2.5} />
         </button>
-        {outfit.status === 'outfits' && (
-          <button
-            type="button"
-            aria-label="Move to In progress"
-            title="Move to In progress"
-            onClick={(event) => { event.stopPropagation(); onStartProcessing() }}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500 text-white shadow-md transition hover:scale-105 hover:bg-emerald-600"
-          >
-            <ArrowRight size={18} strokeWidth={2.5} />
-          </button>
-        )}
-      </div>
+      )}
     </article>
   )
 }
@@ -1506,7 +1504,7 @@ function SortableLibraryCategory({ category, items, open, onToggle, isNameTaken,
       } ${isDragging ? 'relative z-10 opacity-60 shadow-lg' : ''}`}
     >
       <div className={`flex items-center ${
-        open ? 'sticky top-[115px] z-10 -mx-2 -mt-2 mb-1 gap-1 rounded-t-xl bg-[#fbfbfa] p-2 sm:top-[102px]' : 'mb-1.5'
+        open ? 'sticky top-[115px] z-10 -mx-2 -mt-2 mb-1 gap-1 rounded-t-xl bg-[#fbfbfa] p-2 sm:top-[102px]' : ''
       }`}>
         {open && (
           <button
@@ -1526,48 +1524,47 @@ function SortableLibraryCategory({ category, items, open, onToggle, isNameTaken,
           data-grip
           aria-label={`Move category ${category.name}`}
           title="Drag to reorder category"
-          className="-my-1 -ml-1 flex h-10 w-6 shrink-0 touch-none cursor-grab items-center justify-center text-neutral-400 hover:text-neutral-700 active:cursor-grabbing"
+          className="-ml-1.5 flex h-10 w-8 shrink-0 touch-none cursor-grab items-center justify-center text-neutral-500 hover:text-neutral-700 active:cursor-grabbing"
           {...attributes}
           {...(open ? listeners : {})}
         >
-          <GripVertical size={16} />
+          <GripVertical size={24} />
         </button>
         <IconPicker
           iconKey={category.icon_key}
           label={category.name}
-          iconClassName="h-6 w-6"
-          buttonClassName="h-7 w-7 shrink-0"
+          iconClassName="h-10 w-10"
+          buttonClassName="h-11 w-11 shrink-0"
+          opensOn="tap"
           onSelect={onUpdateIcon}
-          onTap={open ? undefined : onToggle}
         />
         <div className="min-w-0 flex-1">
-          {open ? (
-            <EditableCategoryName name={category.name} isTaken={isNameTaken} onRename={onRename} />
-          ) : (
-            <h2 className="min-w-0 text-sm font-medium">
-              <button
-                type="button"
-                onClick={onToggle}
-                aria-expanded={false}
-                title={category.name}
-                className="block w-full truncate px-1 text-left"
-              >
-                {category.name}
-              </button>
-            </h2>
-          )}
+          {open && <EditableCategoryName name={category.name} isTaken={isNameTaken} onRename={onRename} />}
         </div>
-        {open && <span className="min-w-4 text-right text-xs text-neutral-400">{items.length}</span>}
         <button
           type="button"
           onClick={onDelete}
           aria-label={`Delete category ${category.name}`}
           title="Delete category"
-          className={`flex h-7 shrink-0 items-center justify-center rounded-full text-neutral-400 transition hover:bg-neutral-200 hover:text-red-600 ${open ? 'w-7' : 'w-6'}`}
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-neutral-500 transition hover:bg-neutral-200 hover:text-red-600 ${open ? '' : '-mr-1.5'}`}
         >
-          <Trash2 size={15} strokeWidth={1.6} />
+          <Trash2 size={22} strokeWidth={1.6} />
         </button>
       </div>
+      {!open && (
+        // The name has a line of its own, so that long names fit in a narrow tile.
+        <h2 className="mb-1.5 text-lg font-medium leading-6">
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={false}
+            title={category.name}
+            className="block w-full truncate px-0.5 text-left"
+          >
+            {category.name}
+          </button>
+        </h2>
+      )}
       {open ? children : (
         <div className="grid grid-cols-2 gap-1">
           {Array.from({ length: PREVIEW_COUNT }, (_, index) => (

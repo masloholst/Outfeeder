@@ -17,7 +17,7 @@ export default function EditableCategoryName({ name, isTaken, onRename }: {
 
   if (draft === null) {
     return (
-      <h2 className="min-w-0 text-sm font-medium">
+      <h2 className="min-w-0 text-lg font-medium leading-6">
         <button
           type="button"
           title="Rename category"
@@ -49,7 +49,7 @@ export default function EditableCategoryName({ name, isTaken, onRename }: {
           // An empty or taken name keeps the field open so that it can be corrected.
           if (event.key === 'Enter' && trimmed && !taken) finish(true)
         }}
-        className={`max-w-full rounded-sm bg-white px-1 text-base font-medium outline outline-1 sm:text-sm ${
+        className={`max-w-full rounded-sm bg-white px-1 text-base font-medium outline outline-1 sm:text-lg ${
           taken ? 'outline-red-400' : 'outline-neutral-400'
         }`}
       />
