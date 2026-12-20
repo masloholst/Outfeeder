@@ -5,6 +5,10 @@ const DEFAULT_RATIO = 0.75
 // Kept between mounts so that the layout does not jump when switching tabs.
 const imageRatios = new Map<string, number>()
 
+export function getPictureRatio(path: string) {
+  return imageRatios.get(path) ?? DEFAULT_RATIO
+}
+
 /**
  * Measures a list of pictures for laying it out in rows: the width of the container and the shape of every picture.
  * The children of the container must be in the same order as the paths.
@@ -55,6 +59,6 @@ export function usePictureMeasures(imagePaths: string[]) {
     })
   })
 
-  const ratios = imagePaths.map((path) => imageRatios.get(path) ?? DEFAULT_RATIO)
+  const ratios = imagePaths.map(getPictureRatio)
   return { containerRef, containerWidth, ratios, reportImage }
 }

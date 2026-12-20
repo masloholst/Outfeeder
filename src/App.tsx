@@ -49,9 +49,10 @@ import EditableCategoryName from './components/EditableCategoryName'
 import MoveItemDialog from './components/MoveItemDialog'
 import IconPicker from './components/IconPicker'
 import { useCardRows } from './components/useCardRows'
-import { usePictureMeasures } from './components/usePictureMeasures'
+import { getPictureRatio, usePictureMeasures } from './components/usePictureMeasures'
+import { usePinchZoom } from './components/usePinchZoom'
 import { useZoomableGallery } from './components/useZoomableGallery'
-import { fillRows } from './lib/filledRows'
+import { fillRows, getMaxFillScale } from './lib/filledRows'
 import type { Size } from './lib/justifiedLayout'
 import type { Category, Item, Outfit, OutfitStatus } from './types'
 
@@ -1355,6 +1356,7 @@ function SortableLibraryItem({ item, size, onImageLoad, expanded, actionsVisible
   return (
     <article
       ref={setNodeRef}
+      data-gallery-id={item.id}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       className={`${isDragging ? 'opacity-40' : ''} ${size && expanded ? 'w-full' : ''}`}
     >
@@ -1421,24 +1423,27 @@ function SortableLibraryItem({ item, size, onImageLoad, expanded, actionsVisible
 
 const LIBRARY_GAP = 8
 
+const isPhoneWidth = () => window.innerWidth < 640
+
 /** The items of one category. On phones they fill whole rows, about three in each. */
-function LibraryItems({ items, expanded, renderItem }: {
+function LibraryItems({ items, scale, expanded, renderItem }: {
   items: Item[]
+  scale: number
   expanded: Set<string>
   renderItem: (item: Item, size: Size | undefined, onImageLoad: (image: HTMLImageElement) => void) => React.ReactNode
 }) {
   const { containerRef, containerWidth, ratios, reportImage } = usePictureMeasures(items.map((item) => item.image_path))
   const sizes: Size[] = []
-  if (containerWidth > 0 && window.innerWidth < 640) {
+  if (containerWidth > 0 && isPhoneWidth()) {
     // An expanded item takes a row of its own, so the rows before and after it are laid out separately.
     let start = 0
     items.forEach((item, index) => {
       if (!expanded.has(item.id)) return
-      sizes.push(...fillRows(ratios.slice(start, index), containerWidth, LIBRARY_GAP))
-      sizes.push(...fillRows([ratios[index]], containerWidth, LIBRARY_GAP))
+      sizes.push(...fillRows(ratios.slice(start, index), containerWidth, LIBRARY_GAP, scale))
+      sizes.push(...fillRows([ratios[index]], containerWidth, LIBRARY_GAP, scale))
       start = index + 1
     })
-    sizes.push(...fillRows(ratios.slice(start), containerWidth, LIBRARY_GAP))
+    sizes.push(...fillRows(ratios.slice(start), containerWidth, LIBRARY_GAP, scale))
   }
   return (
     <div ref={containerRef} className="flex flex-wrap items-start gap-2">
@@ -1524,6 +1529,12 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
   const [itemToMove, setItemToMove] = useState<Item | null>(null)
   const [actionsItemId, setActionsItemId] = useState<string | null>(null)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+  const galleryRef = useRef<HTMLDivElement>(null)
+  const scale = usePinchZoom(galleryRef, () => {
+    const width = galleryRef.current?.clientWidth
+    if (!width || !isPhoneWidth()) return null
+    return getMaxFillScale(items.map((item) => getPictureRatio(item.image_path)), width, LIBRARY_GAP)
+  })
 
   async function deleteItem(item: Item) {
     await waitForItemSave(item.id)
@@ -1675,54 +1686,57 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
           onClose={() => setItemToMove(null)}
         />
       )}
-      <DndContext sensors={sensors} onDragEnd={(event) => void onDragEnd(event)}>
-        <SortableContext items={categories.map((category) => category.id)} strategy={verticalListSortingStrategy}>
-          {categories.map((category) => {
-            const categoryItems = items
-              .filter((item) => item.category_id === category.id)
-              .sort((a, b) => a.sort_order - b.sort_order)
-            return (
-              <SortableLibraryCategory
-                key={category.id}
-                category={category}
-                count={categoryItems.length}
-                isNameTaken={(name) => categories.some((entry) =>
-                  entry.id !== category.id && entry.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
-                )}
-                onRename={(name) => void updateCategory(category, { name }, 'Couldn’t rename the category.')}
-                onUpdateIcon={(iconKey) =>
-                  void updateCategory(category, { icon_key: iconKey }, 'Couldn’t save the category icon.')
-                }
-                onDelete={() => setCategoryToDelete(category)}
-              >
-                {categoryItems.length > 0 && (
-                  <SortableContext items={categoryItems.map((item) => item.id)} strategy={rectSortingStrategy}>
-                    <LibraryItems
-                      items={categoryItems}
-                      expanded={expanded}
-                      renderItem={(item, size, onImageLoad) => (
-                        <SortableLibraryItem
-                          key={item.id}
-                          item={item}
-                          size={size}
-                          onImageLoad={onImageLoad}
-                          categoryName={category.name}
-                          expanded={expanded.has(item.id)}
-                          actionsVisible={actionsItemId === item.id}
-                          onShowActions={() => setActionsItemId(item.id)}
-                          onExpand={() => toggleExpanded(item.id)}
-                          onMove={() => setItemToMove(item)}
-                          onDelete={() => void deleteItem(item)}
-                        />
-                      )}
-                    />
-                  </SortableContext>
-                )}
-              </SortableLibraryCategory>
-            )
-          })}
-        </SortableContext>
-      </DndContext>
+      <div ref={galleryRef} className="min-h-[70vh] max-sm:touch-pan-y [overflow-anchor:none]">
+        <DndContext sensors={sensors} onDragEnd={(event) => void onDragEnd(event)}>
+          <SortableContext items={categories.map((category) => category.id)} strategy={verticalListSortingStrategy}>
+            {categories.map((category) => {
+              const categoryItems = items
+                .filter((item) => item.category_id === category.id)
+                .sort((a, b) => a.sort_order - b.sort_order)
+              return (
+                <SortableLibraryCategory
+                  key={category.id}
+                  category={category}
+                  count={categoryItems.length}
+                  isNameTaken={(name) => categories.some((entry) =>
+                    entry.id !== category.id && entry.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
+                  )}
+                  onRename={(name) => void updateCategory(category, { name }, 'Couldn’t rename the category.')}
+                  onUpdateIcon={(iconKey) =>
+                    void updateCategory(category, { icon_key: iconKey }, 'Couldn’t save the category icon.')
+                  }
+                  onDelete={() => setCategoryToDelete(category)}
+                >
+                  {categoryItems.length > 0 && (
+                    <SortableContext items={categoryItems.map((item) => item.id)} strategy={rectSortingStrategy}>
+                      <LibraryItems
+                        items={categoryItems}
+                        scale={scale}
+                        expanded={expanded}
+                        renderItem={(item, size, onImageLoad) => (
+                          <SortableLibraryItem
+                            key={item.id}
+                            item={item}
+                            size={size}
+                            onImageLoad={onImageLoad}
+                            categoryName={category.name}
+                            expanded={expanded.has(item.id)}
+                            actionsVisible={actionsItemId === item.id}
+                            onShowActions={() => setActionsItemId(item.id)}
+                            onExpand={() => toggleExpanded(item.id)}
+                            onMove={() => setItemToMove(item)}
+                            onDelete={() => void deleteItem(item)}
+                          />
+                        )}
+                      />
+                    </SortableContext>
+                  )}
+                </SortableLibraryCategory>
+              )
+            })}
+          </SortableContext>
+        </DndContext>
+      </div>
     </div>
   )
 }
