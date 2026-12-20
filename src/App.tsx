@@ -827,6 +827,16 @@ function FinishButton({ onComplete, iconSize, className }: {
   )
 }
 
+// On touch screens a quick swipe over the photo scrolls the page, and a calm movement cuts out an item.
+// The first movement decides: after this distance or time. Speeds are in pixels per millisecond.
+const DECISION_DISTANCE = 12
+const DECISION_MS = 120
+const SWIPE_START_SPEED = 0.25
+// A whole gesture faster than this is a swipe, even if it started slowly.
+const SWIPE_SPEED = 0.7
+
+type Gesture = 'undecided' | 'select' | 'swipe'
+
 function AnalysisView({ outfit, categories, setCategories, items, setItems, pendingCrops, setPendingCrops, onComplete }: {
   outfit: Outfit
   categories: Category[]
@@ -844,6 +854,9 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
   const selectionBoxRef = useRef<HTMLDivElement>(null)
   const selectionRef = useRef<Area | null>(null)
   const startRef = useRef<{ x: number; y: number } | null>(null)
+  const gestureRef = useRef<Gesture>('select')
+  // Where and when the finger came down and when it first moved, in screen coordinates.
+  const touchRef = useRef({ x: 0, y: 0, time: 0, movedAt: 0 })
   const lastSaveRef = useRef(0)
   const cropsRef = useRef<HTMLElement>(null)
   const pending = pendingCrops.filter((crop) => crop.outfitId === outfit.id)
@@ -921,6 +934,33 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
     box.style.height = `${selection.height}px`
   }
 
+  // The browser scrolls the page unless the first real movement is cancelled, so decide right there.
+  useEffect(() => {
+    const panel = imagePanelRef.current
+    if (!panel) return
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.touches.length > 1) {
+        startRef.current = null
+        showSelection(null)
+        return
+      }
+      const touch = touchRef.current
+      if (!touch.movedAt) touch.movedAt = event.timeStamp
+      if (gestureRef.current === 'undecided') {
+        const { clientX, clientY } = event.touches[0]
+        const time = Math.max(1, event.timeStamp - touch.time)
+        const distance = Math.hypot(clientX - touch.x, clientY - touch.y)
+        if (time >= DECISION_MS) gestureRef.current = 'select'
+        else if (distance >= DECISION_DISTANCE) {
+          gestureRef.current = distance / time >= SWIPE_START_SPEED ? 'swipe' : 'select'
+        }
+      }
+      if (gestureRef.current === 'select' && startRef.current && event.cancelable) event.preventDefault()
+    }
+    panel.addEventListener('touchmove', onTouchMove, { passive: false })
+    return () => panel.removeEventListener('touchmove', onTouchMove)
+  })
+
   const pointerPoint = (event: ReactPointerEvent) => {
     const panel = imagePanelRef.current
     const bounds = getImageBounds()
@@ -941,13 +981,15 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
       return
     }
     startRef.current = point
+    gestureRef.current = event.pointerType === 'mouse' ? 'select' : 'undecided'
+    touchRef.current = { x: event.clientX, y: event.clientY, time: event.timeStamp, movedAt: 0 }
     showSelection({ x: point.x, y: point.y, width: 0, height: 0 })
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
   function onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const start = startRef.current
-    if (!start) return
+    if (!start || gestureRef.current !== 'select') return
     const bounds = getImageBounds()
     const rawPoint = pointerPoint(event)
     if (!bounds || !rawPoint) return
@@ -982,6 +1024,15 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
     }
     startRef.current = null
     showSelection(null)
+    if (event.pointerType !== 'mouse') {
+      if (gestureRef.current !== 'select') return
+      const touch = touchRef.current
+      const distance = Math.hypot(event.clientX - touch.x, event.clientY - touch.y)
+      if (distance / Math.max(1, event.timeStamp - touch.movedAt) > SWIPE_SPEED) {
+        window.scrollBy({ top: touch.y - event.clientY, behavior: 'smooth' })
+        return
+      }
+    }
     const image = imageRef.current
     if (!cropSelection || !image || !bounds) return
     if (cropSelection.width < 10 || cropSelection.height < 10) return
@@ -1198,7 +1249,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
         <div
           ref={imagePanelRef}
           style={photoVariables}
-          className="relative flex min-w-0 items-center justify-center overflow-hidden border-b border-neutral-200 sm:h-[42vh] sm:min-h-[220px] sm:touch-none lg:h-[calc(100vh-240px)] lg:min-h-[320px] lg:border-b-0 lg:border-r"
+          className="relative flex min-w-0 items-center justify-center overflow-hidden border-b border-neutral-200 select-none [-webkit-touch-callout:none] sm:h-[42vh] sm:min-h-[220px] sm:touch-pan-y lg:h-[calc(100vh-240px)] lg:min-h-[320px] lg:border-b-0 lg:border-r"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -1210,7 +1261,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
             path={outfit.image_path}
             bucket="outfits"
             alt=""
-            className="block max-sm:aspect-[var(--photo-ratio)] max-sm:w-[min(100%,calc(var(--photo-height)*var(--photo-ratio)))] max-sm:touch-none sm:h-full sm:w-full sm:object-contain"
+            className="block max-sm:aspect-[var(--photo-ratio)] max-sm:w-[min(100%,calc(var(--photo-height)*var(--photo-ratio)))] max-sm:touch-pan-y sm:h-full sm:w-full sm:object-contain"
           />
           <div
             ref={selectionBoxRef}
