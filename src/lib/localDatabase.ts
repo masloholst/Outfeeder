@@ -1,3 +1,5 @@
+import { getLocalProjectId, localDatabaseName } from './projects'
+
 export type Table = 'categories' | 'outfits' | 'items'
 export type StoreName = Table | 'files'
 export type Row = Record<string, unknown> & { id: string }
@@ -5,7 +7,8 @@ export type Row = Record<string, unknown> & { id: string }
 export const TABLES: Table[] = ['categories', 'outfits', 'items']
 
 // Renaming the database or a store would make existing users' photos disappear from the app.
-const DATABASE_NAME = 'outfeeder'
+// Other projects get databases of their own; the main project keeps 'outfeeder'.
+const DATABASE_NAME = localDatabaseName(getLocalProjectId())
 const DATABASE_VERSION = 1
 
 let connection: Promise<IDBDatabase> | null = null

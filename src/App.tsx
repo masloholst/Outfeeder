@@ -22,7 +22,8 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { ArrowRight, Check, ChevronUp, FolderInput, GripVertical, ImagePlus, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
-import { backend, currentUserId, selectBackend } from './lib/backend'
+import { backend, currentUserId, inProject, loadProjects, projectFields, selectBackend, workKey } from './lib/backend'
+import type { Project } from './lib/projects'
 import { getErrorMessage } from './lib/errors'
 import { LOCAL_USER_ID } from './lib/localBackend'
 import { supabase } from './lib/supabase'
@@ -39,6 +40,7 @@ import AccountMenu from './components/AccountMenu'
 import AuthScreen from './components/AuthScreen'
 import DeviceMenu from './components/DeviceMenu'
 import AppHeader from './components/AppHeader'
+import ProjectMenu from './components/ProjectMenu'
 import BackupReminder from './components/BackupReminder'
 import GuestViewToggle from './components/GuestViewToggle'
 import NavTab, { NAV_CLASS } from './components/NavTab'
@@ -408,7 +410,7 @@ function OutfitsView({
     const firstOrder = outfits.filter((o) => o.status === 'outfits').reduce((min, o) => Math.min(min, o.sort_order), 0)
     const { data, error } = await backend
       .from('outfits')
-      .insert({ id, user_id: userId, image_path: path, status: 'outfits', sort_order: firstOrder - 1 - index })
+      .insert({ id, user_id: userId, image_path: path, status: 'outfits', sort_order: firstOrder - 1 - index, ...projectFields() })
       .select()
       .single()
     if (error) throw error
@@ -535,7 +537,7 @@ function OutfitsView({
     const activeOutfits = outfits
       .filter((item) => item.status === 'in_progress' && !item.archived)
       .sort((a, b) => a.sort_order - b.sort_order)
-    const lastId = getLastAnalysis(currentUserId)
+    const lastId = getLastAnalysis(workKey())
     const activeOutfit = activeOutfits.find((item) => item.id === lastId) ?? activeOutfits[0]
     if (activeOutfit) onOpen(activeOutfit)
   }
@@ -759,8 +761,9 @@ function startItemSave(
     image_path: path,
     sort_order: sortOrder,
     created_at: new Date().toISOString(),
+    ...projectFields(),
   }
-  const draft = { id: crop.id, userId, outfitId: crop.outfitId, blob: crop.blob, createdAt: crop.createdAt }
+  const draft = { id: crop.id, userId: workKey(), outfitId: crop.outfitId, blob: crop.blob, createdAt: crop.createdAt }
   saveDraft({ ...draft, item: draftItem })
   rememberPicture('item-crops', path, crop.blob)
   setPendingCrops((current) => current.filter((entry) => entry.id !== crop.id))
@@ -1053,7 +1056,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
       const preview = makeCropPreview(image, previewSourceRef.current, area)
       const draft = { id, outfitId: outfit.id, blob: cropImage(image, area), createdAt: Date.now() }
       draft.blob.catch(showError)
-      saveDraft({ ...draft, userId: currentUserId })
+      saveDraft({ ...draft, userId: workKey() })
       setPendingCrops((current) => [...current, { ...draft, preview }])
       setCropError(null)
     } catch (error) {
@@ -1087,7 +1090,7 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
     try {
       const { data, error } = await backend
         .from('categories')
-        .insert({ user_id: currentUserId, name, sort_order: 0, icon_key: iconKey })
+        .insert({ user_id: currentUserId, name, sort_order: 0, icon_key: iconKey, ...projectFields() })
         .select()
         .single()
       if (error) throw error
@@ -1941,21 +1944,25 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
   const [items, setItems] = useState<Item[]>([])
   const [analysisOutfit, setAnalysisOutfit] = useState<Outfit | null>(null)
   const [pendingCrops, setPendingCrops] = useState<PendingCrop[]>([])
+  const [projects, setProjects] = useState<Project[] | null>(null)
   const isLoading = useIsLoading()
 
   const loadData = useCallback(async () => {
     const finishLoading = startLoading()
     // Items still being saved from a previous view must be in the list when it loads.
     await waitForAllItemSaves()
+    const projectList = await loadProjects()
+    setProjects(projectList)
+    const work = workKey()
     const [
       { data: categoryData, error: categoryError },
       { data: outfitData, error: outfitError },
       { data: itemData, error: itemError },
     ] = await Promise.all([
-      backend.from('categories').select('*').eq('user_id', userId).order('sort_order', { ascending: true }),
-      backend.from('outfits').select('*').eq('user_id', userId).eq('archived', false)
+      inProject(backend.from('categories').select('*').eq('user_id', userId)).order('sort_order', { ascending: true }),
+      inProject(backend.from('outfits').select('*').eq('user_id', userId).eq('archived', false))
         .order('sort_order', { ascending: true }),
-      backend.from('items').select('*').eq('user_id', userId).order('sort_order', { ascending: true }),
+      inProject(backend.from('items').select('*').eq('user_id', userId)).order('sort_order', { ascending: true }),
     ])
     finishLoading()
     const error = categoryError ?? outfitError ?? itemError
@@ -1976,10 +1983,10 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
     ])
 
     // Bring back the unfinished analysis: the open outfit, unsorted cut-outs and interrupted saves.
-    const lastId = getLastAnalysis(userId)
+    const lastId = getLastAnalysis(work)
     const lastOutfit = loadedOutfits.find((outfit) => outfit.id === lastId && outfit.status === 'in_progress')
     if (lastOutfit) setAnalysisOutfit((current) => current ?? lastOutfit)
-    for (const { item, ...draft } of await loadDrafts(userId)) {
+    for (const { item, ...draft } of await loadDrafts(work)) {
       const isDone = item && loadedItems.some((loaded) => loaded.id === item.id)
       if (isDone || !loadedOutfits.some((outfit) => outfit.id === draft.outfitId)) {
         deleteDraft(draft.id)
@@ -1993,6 +2000,8 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
         startItemSave(crop, item, sortOrder, setItems, setPendingCrops)
       }
     }
+    // The pictures of other projects are not in these lists, so keep them while there are projects.
+    if (projectList?.length) return
     void forgetOtherPictures(userId, [
       ...loadedOutfits.map((outfit) => ({ bucket: 'outfits' as const, path: outfit.image_path })),
       ...loadedItems.map((item) => ({ bucket: 'item-crops' as const, path: item.image_path })),
@@ -2007,7 +2016,7 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
     setOutfits((current) => current.map((item) =>
       item.id === outfit.id ? { ...item, status: 'in_progress' } : item
     ))
-    setLastAnalysis(userId, outfit.id)
+    setLastAnalysis(workKey(), outfit.id)
     setSelectedStatus('in_progress')
     setAnalysisOutfit({ ...outfit, status: 'in_progress' })
     setTab('outfits')
@@ -2017,7 +2026,7 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
     if (!analysisOutfit) return
     await backend.from('outfits').update({ status: 'analyzed' }).eq('id', analysisOutfit.id)
     setOutfits((current) => current.map((item) => item.id === analysisOutfit.id ? { ...item, status: 'analyzed' } : item))
-    setLastAnalysis(userId, null)
+    setLastAnalysis(workKey(), null)
     setSelectedStatus('analyzed')
     setAnalysisOutfit(null)
     setTab('outfits')
@@ -2039,6 +2048,7 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
           setTab('outfits')
           setAddPhotoRequested(true)
         }}
+        project={projects && <ProjectMenu projects={projects} />}
       >
         {menu}
       </AppHeader>

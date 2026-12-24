@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { FileUp, Save } from 'lucide-react'
 import { downloadBackup, getLastBackup, isBackupFresh, InvalidBackupError, restoreBackup } from '../lib/backup'
+import { listLocalProjects } from '../lib/projects'
 import HeaderMenu from './HeaderMenu'
 import StatusRow from './StatusRow'
 
@@ -74,7 +75,10 @@ function DeviceMenuContent() {
       >
         <Save size={20} /> <span className="text-base font-semibold">Save backup</span>
       </button>
-      <p className="my-2.5 text-center text-xs text-neutral-600">Save weekly. Keep the file off this phone.</p>
+      <p className="my-2.5 text-center text-xs text-neutral-600">
+        Save weekly. Keep the file off this phone.
+        {listLocalProjects().length > 0 && <> Each project is saved separately: this saves the open one.</>}
+      </p>
       <button
         type="button"
         disabled={busy}

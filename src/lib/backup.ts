@@ -1,11 +1,15 @@
 import { asPromise, runTransaction, TABLES } from './localDatabase'
 import type { Row, Table } from './localDatabase'
+import { getLocalProjectId, listLocalProjects } from './projects'
 
 // File layout: signature, header length (uint32), JSON header, then all images one after another.
 const SIGNATURE = 'OUTFEEDER1'
 const PREFIX_LENGTH = SIGNATURE.length + 4
-const LAST_BACKUP_KEY = 'outfeeder:last-backup'
-const SNOOZED_UNTIL_KEY = 'outfeeder:backup-reminder-after'
+// A backup holds the open project only, so each project keeps its own dates. The main one keeps the old keys.
+const PROJECT_ID = getLocalProjectId()
+const forProject = (key: string) => PROJECT_ID ? `${key}:${PROJECT_ID}` : key
+const LAST_BACKUP_KEY = forProject('outfeeder:last-backup')
+const SNOOZED_UNTIL_KEY = forProject('outfeeder:backup-reminder-after')
 const DAY = 24 * 60 * 60 * 1000
 
 export const BACKUP_SAVED_EVENT = 'outfeeder:backup-saved'
@@ -65,7 +69,9 @@ export async function downloadBackup() {
   const now = new Date()
   const link = document.createElement('a')
   link.href = URL.createObjectURL(file)
-  link.download = `outfeeder-${now.toISOString().slice(0, 10)}.backup`
+  const project = listLocalProjects().find((entry) => entry.id === PROJECT_ID)
+  const projectPart = project ? `${project.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'project'}-` : ''
+  link.download = `outfeeder-${projectPart}${now.toISOString().slice(0, 10)}.backup`
   link.click()
   // The browser reads the file after the click, so release it later.
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
