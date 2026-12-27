@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Copy, FolderOpen, Sparkles, Trash2 } from 'lucide-react'
-import { analyzeExtras, renderWhatIf } from '../lib/visualExtras'
+import { WHAT_IFS, analyzeExtras, renderWhatIf } from '../lib/visualExtras'
 import type { VisualExtras, WhatIf } from '../lib/visualExtras'
 import { ExtraSections, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
 import { getPictureUrl, getThumbnailUrl } from '../lib/storage'
@@ -338,25 +338,42 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start">
         <div className="flex flex-col items-center rounded-xl bg-neutral-200/60 p-2 lg:sticky lg:top-32">
           {!image && !failed && <div className="py-16"><CatLoader /></div>}
-          {image && shown && (
-            <div
-              // As large as there is room for, small pictures too, without changing its shape.
-              className="relative w-[min(100%,calc(52vh*var(--ratio)))] lg:w-[min(100%,calc((100dvh-11rem)*var(--ratio)))]"
-              style={{ '--ratio': image.naturalWidth / image.naturalHeight } as React.CSSProperties}
-            >
-              <img
-                src={shown}
-                alt="Picture being broken down"
-                draggable={false}
-                style={{ filter: squint ? 'blur(4px)' : undefined }}
-                onClick={pick}
-                title={pickable ? 'Tap a place to see its colour and how to mix it' : undefined}
-                className={`block h-auto w-full rounded-md ${pickable ? 'cursor-crosshair' : ''}`}
-              />
-              {grids.size > 0 && <GridOverlay grids={grids} />}
-              {grids.has('weight') && passport && <WeightMark passport={passport} />}
-            </div>
-          )}
+          {image && shown && (() => {
+            // With a "what if" chosen, the picture as it is and the changed one side by side.
+            const compare = whatIf !== null && whatIfUrl !== null
+            const one = (src: string, label?: string) => (
+              <figure className="relative m-0 min-w-0">
+                <img
+                  src={src}
+                  alt={label ? `Picture: ${label.toLowerCase()}` : 'Picture being broken down'}
+                  draggable={false}
+                  style={{ filter: squint ? 'blur(4px)' : undefined }}
+                  onClick={pick}
+                  title={pickable ? 'Tap a place to see its colour and how to mix it' : undefined}
+                  className={`block h-auto w-full rounded-md ${pickable ? 'cursor-crosshair' : ''}`}
+                />
+                {grids.size > 0 && <GridOverlay grids={grids} />}
+                {grids.has('weight') && passport && <WeightMark passport={passport} />}
+                {label && <figcaption className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-xs font-semibold text-white">{label}</figcaption>}
+              </figure>
+            )
+            return (
+              <div
+                // As large as there is room for, small pictures too, without changing its shape.
+                className={compare
+                  ? 'grid w-[min(100%,calc(2*52vh*var(--ratio)))] grid-cols-2 gap-2 lg:w-[min(100%,calc(2*(100dvh-11rem)*var(--ratio)))]'
+                  : 'w-[min(100%,calc(52vh*var(--ratio)))] lg:w-[min(100%,calc((100dvh-11rem)*var(--ratio)))]'}
+                style={{ '--ratio': image.naturalWidth / image.naturalHeight } as React.CSSProperties}
+              >
+                {compare ? (
+                  <>
+                    {one(showMono && mono ? mono : source!, 'Original')}
+                    {one(whatIfUrl!, WHAT_IFS.find((entry) => entry.key === whatIf)?.label)}
+                  </>
+                ) : one(shown)}
+              </div>
+            )
+          })()}
           {pickable && picked !== null && pickColors[picked] && panel !== 'passport' && (
             <div className="mt-2 w-full max-w-md">
               <div className="mb-1 flex items-center justify-between">
