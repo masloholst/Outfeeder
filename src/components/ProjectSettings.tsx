@@ -4,6 +4,7 @@ import { createProject, currentProjectId, openProject } from '../lib/backend'
 import { getErrorMessage } from '../lib/errors'
 import { MAIN_PROJECT_NAME } from '../lib/projects'
 import { ProjectsContext } from '../lib/projectsContext'
+import { getStudio } from '../lib/studio'
 
 /** The project list at the top of the settings: switches projects and creates new ones. */
 export default function ProjectSettings() {
@@ -12,7 +13,8 @@ export default function ProjectSettings() {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  if (!projects) return null
+  // The Visual studio has one place for its pictures: projects belong to the Outfits studio.
+  if (!projects || getStudio() === 'visual') return null
   const all = [{ id: null, name: MAIN_PROJECT_NAME }, ...projects]
   const currentId = all.some((project) => project.id === currentProjectId) ? currentProjectId : null
 

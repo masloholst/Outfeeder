@@ -1,4 +1,4 @@
-import { workKey } from './backend'
+import { backend, currentUserId, isAccount } from './backend'
 import { toHex, toLab } from './visualAnalysis'
 
 /** A paint the artist has: its name as they wrote it and the colour it gives out of the tube. */
@@ -112,19 +112,61 @@ export function guessPaintColor(name: string) {
 
 export const STARTER_PAINTS = ['Titanium White', 'Lamp Black', 'Lemon Yellow', 'Cadmium Red Light', 'Alizarin Crimson', 'Ultramarine Blue', 'Yellow Ochre', 'Burnt Umber']
 
-const paintsKey = () => `outfeeder:paints:${workKey()}`
+// One list for the artist, whatever project is open: the paints on the table are the same.
+const paintsKey = () => `outfeeder:paints:${currentUserId}`
 
-export function readPaints(): Paint[] {
+/** Colours guessed from names are guessed again, so a better guess reaches lists made before it. */
+const refresh = (paints: Paint[]) => paints.map((paint) => {
+  if (paint.hex && !paint.guessed) return paint
+  const hex = guessPaintColor(paint.name)
+  return { ...paint, hex, guessed: hex !== null }
+})
+
+function parse(text: string | null): Paint[] {
   try {
-    const list = JSON.parse(localStorage.getItem(paintsKey()) ?? '[]')
+    const list = JSON.parse(text ?? '[]')
     return Array.isArray(list) ? list.filter((paint) => typeof paint?.name === 'string') : []
   } catch {
     return []
   }
 }
 
+function merge(first: Paint[], second: Paint[]) {
+  const names = new Set(first.map((paint) => normalize(paint.name)))
+  return [...first, ...second.filter((paint) => !names.has(normalize(paint.name)))]
+}
+
+/** The paints kept on this device. Lists kept per project before are joined in. */
+export function readPaints(): Paint[] {
+  let paints = parse(localStorage.getItem(paintsKey()))
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(`${paintsKey()}:`)) paints = merge(paints, parse(localStorage.getItem(key)))
+  }
+  return refresh(paints)
+}
+
+/** Saves on this device and, with an account, in the account, so every device has the same paints. */
 export function writePaints(paints: Paint[]) {
   localStorage.setItem(paintsKey(), JSON.stringify(paints))
+  for (const key of Object.keys(localStorage)) if (key.startsWith(`${paintsKey()}:`)) localStorage.removeItem(key)
+  if (isAccount()) {
+    void backend.auth.updateUser({ data: { paints } }).then(({ error }) => {
+      if (error) console.error('Could not save the paints in the account', error)
+    })
+  }
+}
+
+/** The paints of the account joined with those of this device; saved back when the device had more. */
+export async function loadPaints(): Promise<Paint[]> {
+  const here = readPaints()
+  if (!isAccount()) return here
+  const { data, error } = await backend.auth.getUser()
+  if (error || !data.user) return here
+  const saved = parse(JSON.stringify(data.user.user_metadata?.paints ?? []))
+  const paints = refresh(merge(saved, here))
+  if (paints.length !== saved.length || localStorage.getItem(paintsKey()) === null) writePaints(paints)
+  else localStorage.setItem(paintsKey(), JSON.stringify(paints))
+  return paints
 }
 
 /** Paints from text: one per line, or separated by commas or semicolons. Names already there are skipped. */

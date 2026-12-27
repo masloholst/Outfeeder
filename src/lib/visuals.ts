@@ -77,21 +77,6 @@ export async function addVisual(file: Blob, name: string): Promise<Visual> {
   return visual
 }
 
-/** Keeps an Inspo picture in Visual too. The file is shared, so nothing is copied. */
-export async function addVisualFromInspo(imagePath: string): Promise<Visual> {
-  const visual = { id: crypto.randomUUID(), image_path: imagePath, created_at: new Date().toISOString() }
-  if (isAccount()) {
-    const { error } = await backend.from('visuals').insert({ ...visual, user_id: currentUserId, ...projectFields() })
-    if (error) {
-      if (/visuals|schema cache|does not exist/i.test(error.message)) throw new VisualsUnavailableError()
-      throw error
-    }
-  } else {
-    writeLocalVisuals([visual, ...readLocalVisuals()])
-  }
-  return visual
-}
-
 /** Only files added to Visual itself are deleted with it: an Inspo picture stays in Inspo. */
 const ownsFile = (visual: Visual) => /\/visual-[^/]+$/.test(visual.image_path)
 

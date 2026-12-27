@@ -41,6 +41,10 @@ import AuthScreen from './components/AuthScreen'
 import DeviceMenu from './components/DeviceMenu'
 import AppHeader from './components/AppHeader'
 import VisualView from './components/VisualView'
+import { getStudio } from './lib/studio'
+
+// Chosen in the settings; switching studios starts the page again.
+const STUDIO = getStudio()
 import { ProjectsContext } from './lib/projectsContext'
 import BackupReminder from './components/BackupReminder'
 import GuestViewToggle from './components/GuestViewToggle'
@@ -58,14 +62,14 @@ import { fillRows, getMaxFillScale } from './lib/filledRows'
 import type { Size } from './lib/justifiedLayout'
 import type { Category, Item, Outfit, OutfitStatus } from './types'
 
-type Tab = 'outfits' | 'library' | 'visual'
+type Tab = 'outfits' | 'library'
 
 const OUTFIT_STATUSES: OutfitStatus[] = ['outfits', 'in_progress', 'analyzed']
 
 function useAppNavigation() {
   const [tab, setTab] = useState<Tab>(() => {
     const view = new URLSearchParams(window.location.search).get('view')
-    return view === 'library' || view === 'visual' ? view : 'outfits'
+    return view === 'library' ? view : 'outfits'
   })
   const [selectedStatus, setSelectedStatus] = useState<OutfitStatus>(() => {
     const status = new URLSearchParams(window.location.search).get('status')
@@ -354,7 +358,6 @@ function OutfitsView({
   onOpen,
   onCompleteAnalysis,
   onShowLibrary,
-  onShowVisual,
   addPhotoRequested,
   onAddPhotoRequestHandled,
 }: {
@@ -373,7 +376,6 @@ function OutfitsView({
   onOpen: (outfit: Outfit) => void
   onCompleteAnalysis: () => void
   onShowLibrary: () => void
-  onShowVisual: () => void
   addPhotoRequested: boolean
   onAddPhotoRequestHandled: () => void
 }) {
@@ -617,7 +619,6 @@ function OutfitsView({
             />
           ))}
           <NavTab section="library" onSelect={onShowLibrary} />
-          <NavTab section="visual" onSelect={onShowVisual} />
         </nav>
         {selectedStatus === 'in_progress' && analysisOutfit ? (
           <AnalysisView
@@ -1603,13 +1604,12 @@ const detectLibraryCollision: CollisionDetection = (args) => {
   })
 }
 
-function LibraryView({ categories, setCategories, items, setItems, onSelectStatus, onShowVisual }: {
+function LibraryView({ categories, setCategories, items, setItems, onSelectStatus }: {
   categories: Category[]
   setCategories: React.Dispatch<React.SetStateAction<Category[]>>
   items: Item[]
   setItems: React.Dispatch<React.SetStateAction<Item[]>>
   onSelectStatus: (status: OutfitStatus) => void
-  onShowVisual: () => void
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [libraryError, setLibraryError] = useState<string | null>(null)
@@ -1772,7 +1772,6 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
           <NavTab key={status} section={status} onSelect={() => onSelectStatus(status)} />
         ))}
         <NavTab section="library" selected />
-        <NavTab section="visual" onSelect={onShowVisual} />
       </nav>
       {libraryError && <p role="alert" className="mb-3 text-sm text-red-700">{libraryError}</p>}
       {categoryToDelete && (
@@ -2046,6 +2045,19 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
   )
   const firstSavedAt = [...outfits, ...items].map((entry) => entry.created_at).sort()[0]
 
+  if (STUDIO === 'visual') {
+    return (
+      <div className="min-h-screen bg-[#f7f7f5]">
+        <AppHeader onHome={() => window.scrollTo({ top: 0 })}>
+          <ProjectsContext value={projects}>{menu}</ProjectsContext>
+        </AppHeader>
+        <div className="mx-auto max-w-[1600px] px-3 py-5 md:px-6">
+          <VisualView />
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="min-h-screen bg-[#f7f7f5]">
       <AppHeader
@@ -2100,7 +2112,6 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
             onOpen={(outfit) => void openAnalysis(outfit)}
             onCompleteAnalysis={() => void completeAnalysis()}
             onShowLibrary={() => setTab('library')}
-            onShowVisual={() => setTab('visual')}
             addPhotoRequested={addPhotoRequested}
             onAddPhotoRequestHandled={() => setAddPhotoRequested(false)}
           />
@@ -2112,21 +2123,6 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
             items={items}
             setItems={setItems}
             onSelectStatus={(status) => { setSelectedStatus(status); setTab('outfits') }}
-            onShowVisual={() => setTab('visual')}
-          />
-        )}
-        {tab === 'visual' && (
-          <VisualView
-            outfits={outfits}
-            nav={(
-              <nav className={NAV_CLASS}>
-                {OUTFIT_STATUSES.map((status) => (
-                  <NavTab key={status} section={status} onSelect={() => { setSelectedStatus(status); setTab('outfits') }} />
-                ))}
-                <NavTab section="library" onSelect={() => setTab('library')} />
-                <NavTab section="visual" selected />
-              </nav>
-            )}
           />
         )}
       </div>

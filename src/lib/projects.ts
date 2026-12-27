@@ -1,3 +1,4 @@
+import { getStudio } from './studio'
 // A project is a separate set of photos, items and categories. The main project is the data
 // that existed before projects: it has no id, so nothing about it changes.
 export interface Project {
@@ -32,6 +33,8 @@ export function addLocalProject(name: string): Project {
 }
 
 export function getStoredProjectId(owner: string) {
+  // The Visual studio keeps its pictures in one place, the main project, whatever was open in Outfits.
+  if (getStudio() === 'visual') return null
   return localStorage.getItem(activeKey(owner))
 }
 

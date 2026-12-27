@@ -1,7 +1,7 @@
 import { Plus, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Recipe } from '../lib/paints'
-import { findRecipe, paintsFromText, readPaints, STARTER_PAINTS, writePaints } from '../lib/paints'
+import { findRecipe, loadPaints, paintsFromText, readPaints, STARTER_PAINTS, writePaints } from '../lib/paints'
 import type { Paint } from '../lib/paints'
 import type { PaletteColor } from '../lib/visualAnalysis'
 
@@ -10,7 +10,7 @@ const closeness = (difference: number) =>
 
 /** The artist's paints and, for each colour of the picture, how to mix it from them. */
 export function MixPanel() {
-  const [paints, setPaints] = useState<Paint[]>(readPaints)
+  const [paints, setPaints] = usePaints()
   const [text, setText] = useState('')
 
   function save(next: Paint[]) {
@@ -115,7 +115,7 @@ export function RecipeCard({ recipe, title }: { recipe: Recipe; title?: string }
 
 /** The recipe for a colour from the artist's paints, or a way to add paints. */
 export function RecipeFor({ hex, title, onAddPaints }: { hex: string; title?: string; onAddPaints: () => void }) {
-  const [paints] = useState(readPaints)
+  const [paints] = usePaints()
   const recipe = useMemo(() => findRecipe(hex, paints), [hex, paints])
   if (!recipe) return <NoPaints onAddPaints={onAddPaints} />
   return <RecipeCard recipe={recipe} title={title} />
@@ -132,7 +132,7 @@ export function NoPaints({ onAddPaints }: { onAddPaints: () => void }) {
 
 /** Recipes for every colour of the picture. */
 export function RecipeList({ colors, onAddPaints }: { colors: PaletteColor[]; onAddPaints: () => void }) {
-  const [paints] = useState(readPaints)
+  const [paints] = usePaints()
   const recipes = useMemo(() => colors.map((color) => findRecipe(color.hex, paints)), [colors, paints])
   if (!paints.some((paint) => paint.hex)) return <NoPaints onAddPaints={onAddPaints} />
   const unknown = paints.filter((paint) => !paint.hex).length
@@ -147,4 +147,15 @@ export function RecipeList({ colors, onAddPaints }: { colors: PaletteColor[]; on
       </ul>
     </>
   )
+}
+
+/** The paints: from this device at once, then from the account when it answers. */
+function usePaints() {
+  const [paints, setPaints] = useState<Paint[]>(readPaints)
+  useEffect(() => {
+    let active = true
+    void loadPaints().then((loaded) => { if (active) setPaints(loaded) })
+    return () => { active = false }
+  }, [])
+  return [paints, setPaints] as const
 }

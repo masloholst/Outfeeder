@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Copy, FolderOpen, Heart, Trash2 } from 'lucide-react'
-import type { Outfit } from '../types'
+import { ArrowLeft, Copy, FolderOpen, Trash2 } from 'lucide-react'
 import { getPictureUrl, getThumbnailUrl } from '../lib/storage'
 import { analyzePicture, buildScheme, renderMono, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
 import type { SchemeMap } from '../lib/visualAnalysis'
@@ -9,7 +8,7 @@ import { MixPanel, RecipeFor, RecipeList } from './MixPanel'
 import type { PaletteColor, VisualPassport } from '../lib/visualAnalysis'
 import CatLoader from './CatLoader'
 import { getErrorMessage } from '../lib/errors'
-import { addVisual, addVisualFromInspo, deleteVisual, listVisuals } from '../lib/visuals'
+import { addVisual, deleteVisual, listVisuals } from '../lib/visuals'
 import type { Visual } from '../lib/visuals'
 
 type Panel = 'passport' | 'paints'
@@ -34,10 +33,8 @@ const GOLDEN = 0.382
 const percent = (value: number) => `${Math.round(value * 100)}%`
 
 /** Pictures of the project, and the breakdown of one of them for sketching. */
-export default function VisualView({ outfits, nav }: { outfits: Outfit[]; nav: React.ReactNode }) {
+export default function VisualView() {
   const [open, setOpen] = useState<{ id: string; url: Promise<string>; visual?: Visual } | null>(null)
-  // Inspo pictures are shown only when asked for: the section shows its own pictures.
-  const [choosing, setChoosing] = useState(false)
   const [visuals, setVisuals] = useState<Visual[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -47,8 +44,6 @@ export default function VisualView({ outfits, nav }: { outfits: Outfit[]; nav: R
     void listVisuals().then((list) => { if (active) setVisuals(list) })
     return () => { active = false }
   }, [])
-  const pictures = useMemo(() => outfits.filter((outfit) => !outfit.archived && outfit.status === 'outfits')
-    .sort((a, b) => b.created_at.localeCompare(a.created_at)), [outfits])
 
   function openFile(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
@@ -69,25 +64,6 @@ export default function VisualView({ outfits, nav }: { outfits: Outfit[]; nav: R
     })
   }
 
-  function openFromInspo(outfit: Outfit) {
-    setError(null)
-    setChoosing(false)
-    const saved = visuals?.find((visual) => visual.image_path === outfit.image_path)
-    if (saved) {
-      setOpen({ id: saved.id, url: openShown(saved), visual: saved })
-      return
-    }
-    const id = `inspo:${outfit.id}`
-    setOpen({ id, url: getPictureUrl('outfits', outfit.image_path) })
-    void addVisualFromInspo(outfit.image_path).then((visual) => {
-      setVisuals((current) => [visual, ...(current ?? [])])
-      setOpen((current) => (current?.id === id ? { ...current, visual } : current))
-    }).catch((cause) => {
-      console.error('Could not keep the Inspo picture in Visual', cause)
-      setError(getErrorMessage(cause, 'Couldn’t save the picture to Visual. It is shown, but not saved.'))
-    })
-  }
-
   async function remove(visual: Visual) {
     setError(null)
     try {
@@ -102,7 +78,6 @@ export default function VisualView({ outfits, nav }: { outfits: Outfit[]; nav: R
 
   return (
     <div className="pb-16">
-      {nav}
       {open ? (
         <>
           {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
@@ -118,7 +93,7 @@ export default function VisualView({ outfits, nav }: { outfits: Outfit[]; nav: R
           {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
           <div className={`mx-auto max-w-md text-center ${visuals?.length ? 'pb-5' : 'py-6'}`}>
             {!visuals?.length && <p className="text-neutral-600">Open a picture to break it down into colours, tones and composition.</p>}
-            <div className="mt-4 grid gap-2 sm:grid-cols-2">
+            <div className="mt-4 grid gap-2">
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
@@ -126,18 +101,10 @@ export default function VisualView({ outfits, nav }: { outfits: Outfit[]; nav: R
               >
                 <FolderOpen size={20} /> Open from device
               </button>
-              <button
-                type="button"
-                aria-expanded={choosing}
-                onClick={() => setChoosing((value) => !value)}
-                className="flex items-center justify-center gap-2 rounded-lg border border-neutral-400 px-3 py-3 font-semibold hover:bg-neutral-100"
-              >
-                <Heart size={20} /> {choosing ? 'Hide Inspo' : 'Choose from Inspo'}
-              </button>
             </div>
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={openFile} />
           </div>
-          {!choosing && visuals && visuals.length > 0 && (
+          {visuals && visuals.length > 0 && (
             <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
               {visuals.map((visual) => (
                 <button
@@ -152,23 +119,6 @@ export default function VisualView({ outfits, nav }: { outfits: Outfit[]; nav: R
               ))}
             </div>
           )}
-          {choosing && (pictures.length === 0 ? (
-            <p className="text-center text-neutral-600">Inspo has no pictures yet.</p>
-          ) : (
-            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
-              {pictures.map((outfit) => (
-                <button
-                  key={outfit.id}
-                  type="button"
-                  aria-label="Break down this picture"
-                  onClick={() => openFromInspo(outfit)}
-                  className="aspect-square overflow-hidden rounded-lg bg-neutral-200"
-                >
-                  <Thumbnail path={outfit.image_path} />
-                </button>
-              ))}
-            </div>
-          ))}
         </>
       )}
     </div>

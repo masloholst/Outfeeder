@@ -2,7 +2,8 @@ import { Plus } from 'lucide-react'
 
 export default function AppHeader({ onHome, onAddPhoto, children }: {
   onHome: () => void
-  onAddPhoto: () => void
+  /** Left out in the Visual studio, which has no Inspo. */
+  onAddPhoto?: () => void
   children?: React.ReactNode
 }) {
   return (
@@ -11,7 +12,7 @@ export default function AppHeader({ onHome, onAddPhoto, children }: {
         <span className="text-2xl font-bold tracking-tight sm:text-lg">outfeeder</span>
       </button>
       <div className="flex items-center gap-2">
-        <button
+        {onAddPhoto && <button
           type="button"
           aria-label="Add photos to Inspo"
           title="Add photos to Inspo"
@@ -19,7 +20,7 @@ export default function AppHeader({ onHome, onAddPhoto, children }: {
           className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-700 text-white shadow-sm transition hover:bg-emerald-800 sm:h-9 sm:w-9"
         >
           <Plus size={22} />
-        </button>
+        </button>}
         {children}
       </div>
     </header>
