@@ -411,44 +411,38 @@ function Card({ title, value, note, children }: { title: string; value: string; 
 
 /** The colours on a colour wheel: the angle is the hue, the distance from the middle is how colourful. */
 function ColorWheel({ colors }: { colors: { color: PaletteColor; accent: boolean }[] }) {
-  const size = 150, middle = size / 2, ring = 62
+  const size = 160, middle = size / 2, outer = 74, inner = 62, field = 56
+  const placed = colors.map(({ color, accent }) => ({ color, accent, ...wheelPosition(color.hex) }))
+  // Muted pictures would sit in a crowd in the middle: the wheel zooms to the most colourful one.
+  const reach = Math.max(25, ...placed.map((entry) => entry.chroma))
+  const coloured = placed.filter((entry) => entry.chroma >= 6)
+  const point = (angle: number, distance: number) => [middle + distance * Math.cos((angle - 90) * Math.PI / 180), middle + distance * Math.sin((angle - 90) * Math.PI / 180)]
+  const arc = (from: number, to: number, r1: number, r2: number) => {
+    const [ax, ay] = point(from, r2), [bx, by] = point(to, r2), [cx, cy] = point(to, r1), [dx, dy] = point(from, r1)
+    const large = (to - from + 360) % 360 > 180 ? 1 : 0
+    return `M ${ax} ${ay} A ${r2} ${r2} 0 ${large} 1 ${bx} ${by} L ${cx} ${cy} A ${r1} ${r1} 0 ${large} 0 ${dx} ${dy} Z`
+  }
   return (
-    <svg viewBox={`0 0 ${size} ${size}`} className="mx-auto mt-2 block h-40 w-40" role="img" aria-label="Colours of the picture on a colour wheel">
-      <defs>
-        <radialGradient id="wheel-fade">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
-          <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
-        </radialGradient>
-      </defs>
-      {Array.from({ length: 36 }, (_, i) => {
-        const from = (i * 10 - 90) * Math.PI / 180, to = ((i + 1) * 10 - 90) * Math.PI / 180
-        return (
-          <path
-            key={i}
-            d={`M ${middle} ${middle} L ${middle + ring * Math.cos(from)} ${middle + ring * Math.sin(from)} A ${ring} ${ring} 0 0 1 ${middle + ring * Math.cos(to)} ${middle + ring * Math.sin(to)} Z`}
-            // The same hue scale as the measured colours, so each dot sits on its own colour.
-            fill={`lch(68% 50 ${i * 10 + 5})`}
-            opacity={0.35}
-          />
-        )
+    <svg viewBox={`0 0 ${size} ${size}`} className="mx-auto mt-2 block h-44 w-44" role="img" aria-label="Hues of the picture on a colour wheel">
+      {Array.from({ length: 36 }, (_, i) => (
+        // The same hue scale as the measured colours, so each colour points at its own hue.
+        <path key={i} d={arc(i * 10, i * 10 + 10.5, inner, outer)} fill={`lch(66% 55 ${i * 10 + 5})`} />
+      ))}
+      <circle cx={middle} cy={middle} r={field} fill="#fafafa" stroke="#e5e5e5" />
+      <circle cx={middle} cy={middle} r={field / 2} fill="none" stroke="#ececec" />
+      {coloured.map(({ color, hue, chroma }) => {
+        const [x, y] = point(hue, Math.min(field, 8 + chroma / reach * (field - 8)))
+        const [rx, ry] = point(hue, inner - 2)
+        return <line key={`spoke${color.hex}`} x1={x} y1={y} x2={rx} y2={ry} stroke="#a3a3a3" strokeWidth={1} strokeDasharray="2 2" />
       })}
-      <circle cx={middle} cy={middle} r={ring} fill="url(#wheel-fade)" />
-      <circle cx={middle} cy={middle} r={ring} fill="none" stroke="#d4d4d4" />
-      {colors.map(({ color, accent }) => {
-        const { hue, chroma } = wheelPosition(color.hex)
-        const angle = (hue - 90) * Math.PI / 180
-        const distance = Math.min(1, chroma / 70) * ring
-        const radius = accent ? 6 : 5 + Math.sqrt(color.share) * 16
+      {coloured.map(({ color, hue, accent }) => {
+        const [x, y] = point(hue, (inner + outer) / 2)
+        return <circle key={`mark${color.hex}`} cx={x} cy={y} r={accent ? 4 : 3 + Math.sqrt(color.share) * 6} fill="none" stroke="#171717" strokeWidth={2} />
+      })}
+      {placed.map(({ color, accent, hue, chroma }) => {
+        const [x, y] = chroma < 6 ? [middle, middle] : point(hue, Math.min(field, 8 + chroma / reach * (field - 8)))
         return (
-          <circle
-            key={color.hex + accent}
-            cx={middle + distance * Math.cos(angle)}
-            cy={middle + distance * Math.sin(angle)}
-            r={radius}
-            fill={color.hex}
-            stroke={accent ? '#171717' : '#ffffff'}
-            strokeWidth={2}
-          >
+          <circle key={color.hex + accent} cx={x} cy={y} r={accent ? 6 : 4.5 + Math.sqrt(color.share) * 13} fill={color.hex} stroke={accent ? '#171717' : '#ffffff'} strokeWidth={2}>
             <title>{`${color.hex}${accent ? ' (accent)' : ''}`}</title>
           </circle>
         )

@@ -104,7 +104,7 @@ export function RecipeCard({ recipe, title }: { recipe: Recipe; title?: string }
         {recipe.parts.map((part) => (
           <li key={part.name} className="flex items-center gap-2">
             <span className="h-4 w-4 shrink-0 rounded border border-black/10" style={{ background: part.hex }} />
-            <span className="w-16 shrink-0 font-semibold">{part.parts} {part.parts === 1 ? 'part' : 'parts'}</span>
+            <span className="w-16 shrink-0 font-semibold">{part.touch ? 'A touch' : `${part.parts} ${part.parts === 1 ? 'part' : 'parts'}`}</span>
             <span className="min-w-0 truncate">{part.name}</span>
           </li>
         ))}

@@ -217,7 +217,7 @@ export interface Recipe {
   target: string
   result: string
   /** Paints with how many parts of each, the most first. */
-  parts: { name: string; hex: string; parts: number }[]
+  parts: { name: string; hex: string; parts: number; touch: boolean }[]
   /** How far the mix is from the colour, in ΔE: under 5 is hard to tell apart. */
   difference: number
 }
@@ -239,10 +239,10 @@ function workOutRecipe(targetHex: string, paints: Paint[]): Recipe | null {
   const target = toLab(parseInt(targetHex.slice(1, 3), 16), parseInt(targetHex.slice(3, 5), 16), parseInt(targetHex.slice(5, 7), 16))
   const ks = usable.map((paint) => absorption(paint.hex))
   // White covers strongly: a part of it lightens a mix more than its own colour alone says.
-  const strength = usable.map((paint) => (isWhite(paint.hex) ? WHITE_STRENGTH : 1))
+  const strength = usable.map((paint) => tintingStrength(paint.name, paint.hex))
   const differenceOf = (picks: number[], weights: number[]) => {
     const lab = toLab(...mixed(picks.map((i) => ks[i]), weights.map((w, n) => w * strength[picks[n]])))
-    return Math.hypot(lab[0] - target[0], lab[1] - target[1], lab[2] - target[2])
+    return paintDifference(lab, target)
   }
   // Shares from a drop to a lot: 1 : 1 up to 1 : 60, the way light tints need much white and a touch of colour.
   const ratios = Array.from({ length: 49 }, (_, i) => 60 ** ((i - 24) / 24))
@@ -250,7 +250,7 @@ function workOutRecipe(targetHex: string, paints: Paint[]): Recipe | null {
   type Found = { score: number; picks: number[]; weights: number[] }
   let best: Found | null = null
   const consider = (picks: number[], weights: number[]) => {
-    const score = differenceOf(picks, weights) + 2.5 * (picks.length - 1)
+    const score = differenceOf(picks, weights) + 4 * (picks.length - 1)
     if (!best || score < best.score) best = { score, picks, weights }
   }
 
@@ -302,30 +302,69 @@ function workOutRecipe(targetHex: string, paints: Paint[]): Recipe | null {
 
   const found = best as Found | null
   if (!found) return null
-  const parts = readableParts(found.weights)
-  const rgb = mixed(found.picks.map((i) => ks[i]), parts.map((p, n) => p * strength[found.picks[n]]))
+  const { parts, touch, weights } = readableParts(found.weights)
+  const rgb = mixed(found.picks.map((i) => ks[i]), weights.map((p, n) => p * strength[found.picks[n]]))
   return {
     target: targetHex,
     result: toHex(...rgb.map((v) => Math.max(0, Math.min(255, v))) as [number, number, number]),
-    difference: differenceOf(found.picks, parts),
+    difference: differenceOf(found.picks, weights),
     parts: found.picks
-      .map((i, n) => ({ name: usable[i].name, hex: usable[i].hex, parts: parts[n] }))
-      .sort((p, q) => q.parts - p.parts),
+      .map((i, n) => ({ name: usable[i].name, hex: usable[i].hex, parts: parts[n], touch: touch[n] }))
+      .sort((p, q) => Number(p.touch) - Number(q.touch) || q.parts - p.parts),
   }
 }
 
-/** Shares as whole parts that are easy to measure: the smallest is 1, big ones are rounded to 5 or 10. */
+/**
+ * Shares as whole parts that are easy to measure. A paint under 4% of the mix is "a touch", so it
+ * does not turn the others into big numbers; the rest are counted from the smallest of them.
+ * Returns the weights the parts stand for, so the shown mix is the one described.
+ */
 function readableParts(weights: number[]) {
-  const smallest = Math.min(...weights)
-  const parts = weights.map((w) => {
+  const total = weights.reduce((sum, w) => sum + w, 0)
+  const touch = weights.map((w) => weights.length > 1 && w / total < 0.04)
+  if (touch.every(Boolean)) touch.fill(false)
+  const counted = weights.filter((_, n) => !touch[n])
+  const smallest = Math.min(...counted)
+  let parts = weights.map((w, n) => {
+    if (touch[n]) return 0
     const v = w / smallest
     return v < 10 ? Math.round(v) : v < 50 ? Math.round(v / 5) * 5 : Math.round(v / 10) * 10
   })
-  const divisor = parts.reduce(gcd)
-  return parts.map((p) => p / divisor)
+  const divisor = parts.filter((p) => p > 0).reduce(gcd)
+  parts = parts.map((p) => p / divisor)
+  const unit = smallest * divisor
+  return { parts, touch, weights: weights.map((w, n) => (touch[n] ? w / unit : parts[n])) }
 }
 
 const WHITE_STRENGTH = 6
+
+/**
+ * How different two colours look to a painter. In dark colours the eye still tells brown from black,
+ * but plain ΔE calls them close, so hue and colourfulness count more the darker the colour is.
+ */
+function paintDifference(lab: [number, number, number], target: [number, number, number]) {
+  const weight = Math.max(1, 2.5 - target[0] / 40)
+  return Math.hypot(lab[0] - target[0], (lab[1] - target[1]) * weight, (lab[2] - target[2]) * weight)
+}
+
+/*
+ * How strongly a paint colours a mix, compared with an ordinary one. Earth colours are weak, so a
+ * pale tint takes less white than their dark colour suggests; phthalo and quinacridone are strong.
+ * Typical of artist paints: brands differ.
+ */
+const STRENGTHS: [RegExp, number][] = [
+  [/phthalo|фц|фтало/, 4],
+  [/quinacridone|хинакридон|dioxazine|диоксазин|prussian|берлинск|лазурь|indigo|индиго/, 2.5],
+  [/black|черн|сажа|кость/, 1.5],
+  [/cadmium|кадмий|hansa|vermilion|киноварь/, 1.2],
+  [/ochre|охр|sienna|сиен|umber|умбр|mars|марс|oxide|окись|terre|earth|земл|caput|капут|indian|english|английск|van dyck|van dyke|ван дик|сепия|sepia|naples|неаполитанск|volkonsk|волконскоит/, 0.5],
+]
+
+function tintingStrength(name: string, hex: string) {
+  if (isWhite(hex)) return WHITE_STRENGTH
+  const words = normalize(name)
+  return STRENGTHS.find(([pattern]) => pattern.test(words))?.[1] ?? 1
+}
 
 function isWhite(hex: string) {
   const [l, a, b] = toLab(parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16))
