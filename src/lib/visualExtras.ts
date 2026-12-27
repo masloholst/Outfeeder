@@ -1,0 +1,609 @@
+// More ways to read a picture: where the eye goes, the main shape, its edges, light and shadow,
+// "what if" changes, a taste profile over many pictures, and the look of one picture put on another.
+// All of it is plain measuring in the browser, without AI.
+
+import { drawSmall, toHex, toLab } from './visualAnalysis'
+import type { PaletteColor, VisualPassport } from './visualAnalysis'
+
+const SIDE = 200
+
+interface LabPicture {
+  width: number
+  height: number
+  lab: Float32Array
+}
+
+function readLab(image: HTMLImageElement, maxSide: number): LabPicture & { data: Uint8ClampedArray } {
+  const { data, width, height } = drawSmall(image, maxSide)
+  const lab = new Float32Array(width * height * 3)
+  for (let i = 0; i < width * height; i++) {
+    const [l, a, b] = toLab(data[i * 4], data[i * 4 + 1], data[i * 4 + 2])
+    lab[i * 3] = l; lab[i * 3 + 1] = a; lab[i * 3 + 2] = b
+  }
+  return { data, width, height, lab }
+}
+
+export function hexToLab(hex: string) {
+  return toLab(parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16))
+}
+
+/** Back from Lab to sRGB, 0–255, clipped. */
+export function labToRgb(l: number, a: number, b: number): [number, number, number] {
+  const fy = (l + 16) / 116, fx = fy + a / 500, fz = fy - b / 200
+  const f = (t: number) => (t ** 3 > 0.008856 ? t ** 3 : (t - 16 / 116) / 7.787)
+  const x = f(fx) * 0.95047, y = f(fy), z = f(fz) * 1.08883
+  const lr = 3.2406 * x - 1.5372 * y - 0.4986 * z
+  const lg = -0.9689 * x + 1.8758 * y + 0.0415 * z
+  const lb = 0.0557 * x - 0.204 * y + 1.057 * z
+  const g = (c: number) => 255 * Math.min(1, Math.max(0, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055))
+  return [g(lr), g(lg), g(lb)]
+}
+
+/** A soft copy of a field of numbers: three passes of a box blur. */
+function blurField(values: Float32Array, width: number, height: number, radius: number) {
+  let current = Float32Array.from(values)
+  const r = Math.max(1, Math.round(radius))
+  for (let pass = 0; pass < 3; pass++) {
+    const across = new Float32Array(current.length)
+    for (let y = 0; y < height; y++) {
+      let sum = 0
+      for (let x = -r; x <= r; x++) sum += current[y * width + Math.min(width - 1, Math.max(0, x))]
+      for (let x = 0; x < width; x++) {
+        across[y * width + x] = sum / (2 * r + 1)
+        sum += current[y * width + Math.min(width - 1, x + r + 1)] - current[y * width + Math.max(0, x - r)]
+      }
+    }
+    const down = new Float32Array(current.length)
+    for (let x = 0; x < width; x++) {
+      let sum = 0
+      for (let y = -r; y <= r; y++) sum += across[Math.min(height - 1, Math.max(0, y)) * width + x]
+      for (let y = 0; y < height; y++) {
+        down[y * width + x] = sum / (2 * r + 1)
+        sum += across[Math.min(height - 1, y + r + 1) * width + x] - across[Math.max(0, y - r) * width + x]
+      }
+    }
+    current = down
+  }
+  return current
+}
+
+function sobel(field: Float32Array, width: number, height: number) {
+  const at = (x: number, y: number) => field[Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x))]
+  const magnitude = new Float32Array(width * height)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const gx = at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x - 1, y) - at(x - 1, y + 1)
+      const gy = at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x, y - 1) - at(x + 1, y - 1)
+      magnitude[y * width + x] = Math.hypot(gx, gy) / 4
+    }
+  }
+  return magnitude
+}
+
+const hueWord = (a: number, b: number) => {
+  if (Math.hypot(a, b) < 5) return 'neutral'
+  const hue = (Math.atan2(b, a) * 180 / Math.PI + 360) % 360
+  return hue < 105 || hue > 330 ? 'warm' : hue > 140 && hue < 310 ? 'cool' : 'neutral'
+}
+
+function toCanvas(width: number, height: number, fill: (out: Uint8ClampedArray) => void) {
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const context = canvas.getContext('2d')!
+  const out = context.createImageData(width, height)
+  fill(out.data)
+  context.putImageData(out, 0, 0)
+  return canvas
+}
+
+// --- where the eye goes ------------------------------------------------------
+
+export interface EyeStop { x: number; y: number; strength: number }
+
+/**
+ * The places that pull the eye, in the order it is likely to visit them: what differs most
+ * from its surroundings and from the picture as a whole, in lightness and in colour.
+ */
+function findEyePath({ lab, width, height }: LabPicture): EyeStop[] {
+  const count = width * height
+  const light = new Float32Array(count), a = new Float32Array(count), b = new Float32Array(count)
+  let meanL = 0, meanA = 0, meanB = 0
+  for (let i = 0; i < count; i++) {
+    light[i] = lab[i * 3]; a[i] = lab[i * 3 + 1]; b[i] = lab[i * 3 + 2]
+    meanL += light[i]; meanA += a[i]; meanB += b[i]
+  }
+  meanL /= count; meanA /= count; meanB /= count
+  const around = Math.max(width, height) / 8
+  const localL = blurField(light, width, height, around), localA = blurField(a, width, height, around), localB = blurField(b, width, height, around)
+  const pull = new Float32Array(count)
+  for (let i = 0; i < count; i++) {
+    pull[i] = Math.abs(light[i] - localL[i]) * 1.2 + Math.abs(light[i] - meanL) * 0.4
+      + Math.hypot(a[i] - localA[i], b[i] - localB[i]) * 0.8 + Math.hypot(a[i] - meanA, b[i] - meanB) * 0.3
+  }
+  const field = blurField(pull, width, height, Math.max(width, height) / 40)
+  const stops: EyeStop[] = []
+  const reach = Math.max(width, height) * 0.24
+  for (let n = 0; n < 3; n++) {
+    let best = 0
+    for (let i = 1; i < count; i++) if (field[i] > field[best]) best = i
+    const value = field[best]
+    if (value <= 0 || (stops.length && value < stops[0].strength * 0.35)) break
+    const bx = best % width, by = Math.floor(best / width)
+    stops.push({ x: (bx + 0.5) / width, y: (by + 0.5) / height, strength: value })
+    for (let y = Math.max(0, Math.floor(by - reach)); y < Math.min(height, by + reach); y++) {
+      for (let x = Math.max(0, Math.floor(bx - reach)); x < Math.min(width, bx + reach); x++) {
+        if (Math.hypot(x - bx, y - by) < reach) field[y * width + x] = 0
+      }
+    }
+  }
+  const first = stops[0]?.strength || 1
+  return stops.map((stop) => ({ ...stop, strength: stop.strength / first }))
+}
+
+// --- the main shape ----------------------------------------------------------
+
+export interface Silhouette {
+  /** The main shapes dark on light, as a painter would block them in. */
+  url: string
+  share: number
+  parts: number
+  /** How spread out the outline is: 1 for a circle, more for stars and branches. */
+  spread: number
+  label: string
+  note: string
+}
+
+/** Groups the border of the picture into a few background colours, then keeps what differs from all of them. */
+function findShapeMask({ lab, width, height }: LabPicture) {
+  const count = width * height
+  const border: number[] = []
+  const ring = Math.max(2, Math.round(Math.min(width, height) * 0.03))
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (x < ring || y < ring || x >= width - ring || y >= height - ring) border.push(y * width + x)
+    }
+  }
+  // Four background colours from the border, by a few rounds of k-means.
+  const k = 4
+  const centres = Array.from({ length: k }, (_, n) => {
+    const i = border[Math.floor((n + 0.5) / k * border.length)]
+    return [lab[i * 3], lab[i * 3 + 1], lab[i * 3 + 2]]
+  })
+  let sizes4 = centres.map(() => 0)
+  for (let round = 0; round < 8; round++) {
+    const sums = centres.map(() => [0, 0, 0, 0])
+    for (const i of border) {
+      let best = 0, bestD = Infinity
+      centres.forEach((c, n) => {
+        const d = (lab[i * 3] - c[0]) ** 2 + (lab[i * 3 + 1] - c[1]) ** 2 + (lab[i * 3 + 2] - c[2]) ** 2
+        if (d < bestD) { bestD = d; best = n }
+      })
+      sums[best][0] += lab[i * 3]; sums[best][1] += lab[i * 3 + 1]; sums[best][2] += lab[i * 3 + 2]; sums[best][3]++
+    }
+    sums.forEach((s, n) => { if (s[3]) centres[n] = [s[0] / s[3], s[1] / s[3], s[2] / s[3]] })
+    sizes4 = sums.map((s) => s[3])
+  }
+  // A colour that touches the border only a little, like a shape cut by the frame, is not background.
+  const background = centres.filter((_, n) => sizes4[n] >= border.length * 0.1)
+  // Also what stands apart from its own surroundings, so a shape near the frame is still found.
+  const channel = (k: number) => blurField(Float32Array.from({ length: count }, (_, i) => lab[i * 3 + k]), width, height, Math.max(width, height) / 7)
+  const aroundL = channel(0), aroundA = channel(1), aroundB = channel(2)
+  const far = new Float32Array(count)
+  for (let i = 0; i < count; i++) {
+    let nearest = Infinity
+    for (const c of background) {
+      nearest = Math.min(nearest, Math.hypot(lab[i * 3] - c[0], (lab[i * 3 + 1] - c[1]) * 1.5, (lab[i * 3 + 2] - c[2]) * 1.5))
+    }
+    const local = Math.hypot(lab[i * 3] - aroundL[i], (lab[i * 3 + 1] - aroundA[i]) * 1.5, (lab[i * 3 + 2] - aroundB[i]) * 1.5)
+    far[i] = (nearest + local) / 2
+  }
+  const smooth = blurField(far, width, height, 1.5)
+  let mask = new Uint8Array(count)
+  for (let i = 0; i < count; i++) mask[i] = smooth[i] > 16 ? 1 : 0
+
+  // Keep the large pieces only, then fill their holes.
+  const piece = new Int32Array(count).fill(-1)
+  const sizes: number[] = []
+  const stack: number[] = []
+  for (let start = 0; start < count; start++) {
+    if (!mask[start] || piece[start] >= 0) continue
+    const id = sizes.length
+    let size = 0
+    stack.push(start)
+    piece[start] = id
+    while (stack.length) {
+      const i = stack.pop()!
+      size++
+      const x = i % width, y = (i - x) / width
+      for (const j of [x > 0 ? i - 1 : -1, x < width - 1 ? i + 1 : -1, y > 0 ? i - width : -1, y < height - 1 ? i + width : -1]) {
+        if (j >= 0 && mask[j] && piece[j] < 0) { piece[j] = id; stack.push(j) }
+      }
+    }
+    sizes.push(size)
+  }
+  const kept = new Set(sizes.map((size, id) => ({ size, id })).filter(({ size }) => size >= count * 0.012).sort((p, q) => q.size - p.size).slice(0, 4).map(({ id }) => id))
+  mask = mask.map((_, i) => (piece[i] >= 0 && kept.has(piece[i]) ? 1 : 0))
+  const outside = new Uint8Array(count)
+  for (let i = 0; i < count; i++) {
+    const x = i % width, y = (i - x) / width
+    if ((x === 0 || y === 0 || x === width - 1 || y === height - 1) && !mask[i]) { outside[i] = 1; stack.push(i) }
+  }
+  while (stack.length) {
+    const i = stack.pop()!
+    const x = i % width, y = (i - x) / width
+    for (const j of [x > 0 ? i - 1 : -1, x < width - 1 ? i + 1 : -1, y > 0 ? i - width : -1, y < height - 1 ? i + width : -1]) {
+      if (j >= 0 && !mask[j] && !outside[j]) { outside[j] = 1; stack.push(j) }
+    }
+  }
+  for (let i = 0; i < count; i++) if (!outside[i]) mask[i] = 1
+  return { mask, parts: kept.size }
+}
+
+function drawSilhouette(mask: Uint8Array, width: number, height: number) {
+  // Drawn small, then enlarged smoothly and cut at half, so the outline comes out round.
+  const small = toCanvas(width, height, (out) => {
+    for (let i = 0; i < mask.length; i++) { const v = mask[i] ? 0 : 255; out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = v; out[i * 4 + 3] = 255 }
+  })
+  const scale = 4
+  const big = document.createElement('canvas')
+  big.width = width * scale
+  big.height = height * scale
+  const context = big.getContext('2d', { willReadFrequently: true })!
+  context.imageSmoothingQuality = 'high'
+  context.drawImage(small, 0, 0, big.width, big.height)
+  const pixels = context.getImageData(0, 0, big.width, big.height)
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    const inside = pixels.data[i] < 128
+    pixels.data[i] = inside ? 38 : 245; pixels.data[i + 1] = inside ? 38 : 245; pixels.data[i + 2] = inside ? 38 : 244
+  }
+  context.putImageData(pixels, 0, 0)
+  return big.toDataURL('image/png')
+}
+
+function describeSilhouette(mask: Uint8Array, width: number, height: number, parts: number): Omit<Silhouette, 'url'> {
+  let area = 0, edge = 0
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x
+      if (!mask[i]) continue
+      area++
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1 || !mask[i - 1] || !mask[i + 1] || !mask[i - width] || !mask[i + width]) edge++
+    }
+  }
+  const share = area / (width * height)
+  // The outline against that of a circle of the same area.
+  const spread = area ? (edge * 1.1) / (2 * Math.sqrt(Math.PI * area)) : 0
+  const shape = spread > 2.2 ? 'open, spiky shape' : spread > 1.5 ? 'shape with some reach' : 'compact shape'
+  if (share < 0.02) return { share, parts, spread, label: 'Not clear', note: 'No shape stands apart from the background' }
+  if (share > 0.6) return { share, parts, spread, label: 'Fills the frame', note: `The main shape covers ${Math.round(share * 100)}% of the picture` }
+  return {
+    share,
+    parts,
+    spread,
+    label: parts <= 3 ? 'Clear' : 'Broken up',
+    note: `${parts === 1 ? 'One' : parts} ${parts === 1 ? 'shape' : 'shapes'}, ${Math.round(share * 100)}% of the picture, ${shape}`,
+  }
+}
+
+// --- edges -------------------------------------------------------------------
+
+export interface EdgeKinds {
+  url: string
+  hard: number
+  soft: number
+  lost: number
+  label: string
+}
+
+/** Hard, soft and lost edges along the main shape, drawn over a faded picture. */
+function findEdgeKinds({ lab, width, height }: LabPicture, mask: Uint8Array): EdgeKinds {
+  const count = width * height
+  const light = new Float32Array(count)
+  for (let i = 0; i < count; i++) light[i] = lab[i * 3]
+  const magnitude = sobel(light, width, height)
+  const kind = new Uint8Array(count)
+  let hard = 0, soft = 0, lost = 0
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x
+      const outline = mask[i] && (!mask[i - 1] || !mask[i + 1] || !mask[i - width] || !mask[i + width])
+      // The strongest edge just around this point of the outline.
+      let m = magnitude[i]
+      if (outline) for (const j of [i - 1, i + 1, i - width, i + width, i - width - 1, i - width + 1, i + width - 1, i + width + 1]) m = Math.max(m, magnitude[j])
+      if (outline) {
+        if (m >= 14) { kind[i] = 1; hard++ } else if (m >= 5) { kind[i] = 2; soft++ } else { kind[i] = 3; lost++ }
+      } else if (magnitude[i] >= 14) kind[i] = 4
+    }
+  }
+  const total = hard + soft + lost || 1
+  const canvas = toCanvas(width, height, (out) => {
+    for (let i = 0; i < count; i++) {
+      const grey = 40 + lab[i * 3] * 0.6
+      const [r, g, b] = kind[i] === 1 ? [239, 68, 68] : kind[i] === 2 ? [56, 189, 248] : kind[i] === 3 ? [250, 204, 21] : kind[i] === 4 ? [grey + 60, grey + 60, grey + 60] : [grey, grey, grey]
+      out[i * 4] = r; out[i * 4 + 1] = g; out[i * 4 + 2] = b; out[i * 4 + 3] = 255
+    }
+  })
+  const h = hard / total, s = soft / total, l = lost / total
+  const label = hard + soft + lost === 0 ? 'No main shape' : h > 0.6 ? 'Mostly hard' : s > 0.5 ? 'Mostly soft' : l > 0.35 ? 'Many lost edges' : 'Hard and soft mixed'
+  return { url: canvas.toDataURL('image/png'), hard: h, soft: s, lost: l, label }
+}
+
+// --- light and shadow --------------------------------------------------------
+
+export interface LightShadow {
+  light: string
+  shadow: string
+  label: string
+  /** Where the light comes from, as a direction in parts of the picture; null when it is even. */
+  from: { x: number; y: number; label: string } | null
+}
+
+function findLightShadow({ lab, width, height }: LabPicture, mask: Uint8Array): LightShadow {
+  const count = width * height
+  const order = Array.from({ length: count }, (_, i) => i).sort((p, q) => lab[p * 3] - lab[q * 3])
+  const average = (from: number, to: number) => {
+    const sum = [0, 0, 0]
+    for (let n = Math.floor(from * count); n < Math.floor(to * count); n++) { const i = order[n]; sum[0] += lab[i * 3]; sum[1] += lab[i * 3 + 1]; sum[2] += lab[i * 3 + 2] }
+    const size = Math.max(1, Math.floor(to * count) - Math.floor(from * count))
+    return sum.map((v) => v / size) as [number, number, number]
+  }
+  const lightLab = average(0.9, 0.995), shadowLab = average(0.05, 0.3)
+  const lightWord = hueWord(lightLab[1], lightLab[2]), shadowWord = hueWord(shadowLab[1], shadowLab[2])
+  // Warmth along the yellow–blue and red–green axes: is the shadow cooler than the light?
+  const warmth = (c: number[]) => c[2] + c[1] * 0.3
+  const gap = warmth(lightLab) - warmth(shadowLab)
+  const relation = gap > 4 ? 'shadows cooler than the light' : gap < -4 ? 'shadows warmer than the light' : 'same temperature in light and shadow'
+  const label = `${lightWord[0].toUpperCase()}${lightWord.slice(1)} light, ${shadowWord} shadows`
+
+  // Inside the main shape, the side where the lightest parts gather is the side the light comes from.
+  let areaX = 0, areaY = 0, area = 0
+  for (let i = 0; i < count; i++) if (mask[i]) { areaX += i % width; areaY += Math.floor(i / width); area++ }
+  let from: LightShadow['from'] = null
+  if (area > count * 0.02) {
+    const inside = order.filter((i) => mask[i])
+    const top = inside.slice(Math.floor(inside.length * 0.85))
+    let lx = 0, ly = 0
+    for (const i of top) { lx += i % width; ly += Math.floor(i / width) }
+    const size = Math.sqrt(area)
+    const dx = (lx / top.length - areaX / area) / size, dy = (ly / top.length - areaY / area) / size
+    if (Math.hypot(dx, dy) > 0.08) {
+      const words = [dy < -0.05 ? 'top' : dy > 0.05 ? 'bottom' : '', dx < -0.05 ? 'left' : dx > 0.05 ? 'right' : ''].filter(Boolean).join(' ')
+      from = { x: dx, y: dy, label: `From the ${words}` }
+    }
+  }
+  return {
+    light: toHex(...labToRgb(...lightLab)),
+    shadow: toHex(...labToRgb(...shadowLab)),
+    label: `${label}: ${relation}`,
+    from,
+  }
+}
+
+// --- everything at once ------------------------------------------------------
+
+export interface VisualExtras {
+  eye: EyeStop[]
+  silhouette: Silhouette
+  edges: EdgeKinds
+  light: LightShadow
+}
+
+export function analyzeExtras(image: HTMLImageElement): VisualExtras {
+  const picture = readLab(image, SIDE)
+  const { mask, parts } = findShapeMask(picture)
+  return {
+    eye: findEyePath(picture),
+    silhouette: { url: drawSilhouette(mask, picture.width, picture.height), ...describeSilhouette(mask, picture.width, picture.height, parts) },
+    edges: findEdgeKinds(picture, mask),
+    light: findLightShadow(picture, mask),
+  }
+}
+
+// --- what if -----------------------------------------------------------------
+
+export type WhatIf = 'no-accents' | 'cold' | 'flat' | 'no-light-spot' | 'clean'
+
+export const WHAT_IFS: { key: WhatIf; label: string; note: string }[] = [
+  { key: 'no-accents', label: 'No accents', note: 'The small bright colours are taken away' },
+  { key: 'cold', label: 'Cold', note: 'Warm colours turn cool and cool turn warm' },
+  { key: 'flat', label: 'Low contrast', note: 'Lights and darks are brought close' },
+  { key: 'no-light-spot', label: 'No light spot', note: 'The lightest parts are darkened to the middle' },
+  { key: 'clean', label: 'Digital', note: 'Pure black and white, brighter colours' },
+]
+
+/** The picture changed in one way, to see what that part does for it. */
+export function renderWhatIf(image: HTMLImageElement, kind: WhatIf, passport: VisualPassport, maxSide = 900) {
+  const { data, width, height, lab } = readLab(image, maxSide)
+  const count = width * height
+  const sorted = Float32Array.from({ length: count }, (_, i) => lab[i * 3]).sort()
+  const at = (share: number) => sorted[Math.min(count - 1, Math.floor(share * count))]
+  const low = at(0.01), high = at(0.99), middle = at(0.5), bright = at(0.8)
+  let meanL = 0
+  for (let i = 0; i < count; i++) meanL += lab[i * 3]
+  meanL /= count
+
+  let soft: Uint8ClampedArray | null = null
+  const accents = passport.accents.map((color) => hexToLab(color.hex))
+  if (kind === 'no-accents') {
+    // What lies around the accents, to paint over them.
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d', { willReadFrequently: true })!
+    context.putImageData(new ImageData(Uint8ClampedArray.from(data), width, height), 0, 0)
+    const blurred = document.createElement('canvas')
+    blurred.width = width
+    blurred.height = height
+    const blurredContext = blurred.getContext('2d', { willReadFrequently: true })!
+    blurredContext.filter = `blur(${Math.round(Math.max(width, height) / 40)}px)`
+    blurredContext.drawImage(canvas, 0, 0)
+    soft = blurredContext.getImageData(0, 0, width, height).data
+  }
+
+  return toCanvas(width, height, (out) => {
+    for (let i = 0; i < count; i++) {
+      let l = lab[i * 3], a = lab[i * 3 + 1], b = lab[i * 3 + 2]
+      if (kind === 'no-accents' && soft) {
+        const chroma = Math.hypot(a, b)
+        const near = accents.length ? Math.min(...accents.map((t) => Math.hypot(l - t[0], a - t[1], b - t[2]))) : Infinity
+        // Accents and other small bright, colourful points fade into what surrounds them.
+        const amount = Math.max(near < 30 ? 1 - near / 30 : 0, chroma > 25 && l > bright ? Math.min(1, (chroma - 25) / 20) : 0)
+        if (amount > 0) {
+          const [sl, sa, sb] = toLab(soft[i * 4], soft[i * 4 + 1], soft[i * 4 + 2])
+          const keep = 1 - Math.min(1, amount * 1.5)
+          l = l * keep + sl * (1 - keep); a = a * keep + sa * 0.5 * (1 - keep); b = b * keep + sb * 0.5 * (1 - keep)
+        }
+      } else if (kind === 'cold') {
+        a = -a; b = -b
+      } else if (kind === 'flat') {
+        l = meanL + (l - meanL) * 0.4
+      } else if (kind === 'no-light-spot') {
+        if (l > middle) l = middle + (l - middle) * 0.25
+      } else if (kind === 'clean') {
+        l = Math.min(100, Math.max(0, (l - low) / ((high - low) || 1) * 100))
+        // Film keeps a colour in its blacks and whites; digital makes them neutral.
+        const edge = Math.min(1, Math.min(l, 100 - l) / 25)
+        a = a * 1.7 * edge; b = b * 1.7 * edge
+      }
+      const [r, g, bl] = labToRgb(l, a, b)
+      out[i * 4] = r; out[i * 4 + 1] = g; out[i * 4 + 2] = bl; out[i * 4 + 3] = 255
+    }
+  })
+}
+
+// --- the look of one picture on another --------------------------------------
+
+/**
+ * Puts the colours and tones of a sample on another picture: its lightness is matched to the
+ * sample's, its colours are drawn from the sample's palette at each lightness, and its most
+ * colourful points take the sample's accents.
+ */
+export function transferLook(target: HTMLImageElement, passport: VisualPassport, maxSide = 1000) {
+  const { width, height, lab } = readLab(target, maxSide)
+  const count = width * height
+
+  // Lightness: the same share of the picture at each step as in the sample.
+  const bins = 256
+  const targetHistogram = new Float64Array(bins)
+  for (let i = 0; i < count; i++) targetHistogram[Math.min(bins - 1, Math.floor(lab[i * 3] / 100 * bins))]++
+  const targetCdf = new Float64Array(bins)
+  let running = 0
+  for (let n = 0; n < bins; n++) { running += targetHistogram[n] / count; targetCdf[n] = running }
+  const sourceCdf: number[] = []
+  running = 0
+  const total = passport.histogram.reduce((sum, v) => sum + v, 0) || 1
+  for (const share of passport.histogram) { running += share / total; sourceCdf.push(running) }
+  const sourceLightness = (p: number) => {
+    let n = 0
+    while (n < sourceCdf.length - 1 && sourceCdf[n] < p) n++
+    const before = n ? sourceCdf[n - 1] : 0
+    const part = sourceCdf[n] > before ? (p - before) / (sourceCdf[n] - before) : 0.5
+    return (n + Math.min(1, Math.max(0, part))) / sourceCdf.length * 100
+  }
+  const lightMap = new Float32Array(bins)
+  for (let n = 0; n < bins; n++) lightMap[n] = sourceLightness(targetCdf[n] - targetHistogram[n] / count / 2)
+
+  // Colour at each lightness: the sample's palette colours near that lightness, weighted by their share.
+  const palette = passport.palette.map((color: PaletteColor) => ({ lab: hexToLab(color.hex), share: color.share }))
+  const colourAt = new Float32Array(101 * 2)
+  for (let l = 0; l <= 100; l++) {
+    let a = 0, b = 0, weight = 0
+    for (const { lab: c, share } of palette) {
+      const w = Math.sqrt(share) * Math.exp(-((l - c[0]) ** 2) / (2 * 12 ** 2))
+      a += c[1] * w; b += c[2] * w; weight += w
+    }
+    colourAt[l * 2] = weight ? a / weight : 0
+    colourAt[l * 2 + 1] = weight ? b / weight : 0
+  }
+
+  let targetChroma = 0
+  for (let i = 0; i < count; i++) targetChroma += Math.hypot(lab[i * 3 + 1], lab[i * 3 + 2])
+  targetChroma /= count
+  // A little of the picture's own colour stays, scaled to the sample's saturation, so things stay apart.
+  const own = Math.min(0.6, 0.35 * passport.saturation.value / Math.max(1, targetChroma))
+
+  // The most colourful points take the accents, about as much of the picture as in the sample.
+  const accents = passport.accents.map((color) => ({ lab: hexToLab(color.hex), share: color.share }))
+  const accentShare = Math.min(0.03, accents.reduce((sum, color) => sum + color.share, 0))
+  let accentLine = Infinity
+  const pull = new Float32Array(count)
+  if (accents.length && accentShare > 0) {
+    for (let i = 0; i < count; i++) pull[i] = Math.hypot(lab[i * 3 + 1], lab[i * 3 + 2]) * (0.5 + lab[i * 3] / 100)
+    const order = Float32Array.from(pull).sort()
+    accentLine = Math.max(20, order[Math.floor(count * (1 - Math.max(0.002, accentShare)))])
+  }
+
+  return toCanvas(width, height, (out) => {
+    for (let i = 0; i < count; i++) {
+      const l = lightMap[Math.min(bins - 1, Math.floor(lab[i * 3] / 100 * bins))]
+      const step = Math.round(Math.min(100, Math.max(0, l)))
+      let a = colourAt[step * 2] + lab[i * 3 + 1] * own
+      let b = colourAt[step * 2 + 1] + lab[i * 3 + 2] * own
+      let finalL = l
+      if (pull[i] >= accentLine) {
+        const hue = Math.atan2(lab[i * 3 + 2], lab[i * 3 + 1])
+        // The accent closest in hue to the point's own colour.
+        const accent = accents.reduce((best, c) => {
+          const d = Math.abs(Math.atan2(Math.sin(Math.atan2(c.lab[2], c.lab[1]) - hue), Math.cos(Math.atan2(c.lab[2], c.lab[1]) - hue)))
+          return d < best.d ? { d, c } : best
+        }, { d: Infinity, c: accents[0] }).c
+        finalL = (l + accent.lab[0]) / 2; a = accent.lab[1]; b = accent.lab[2]
+      }
+      const [r, g, bl] = labToRgb(finalL, a, b)
+      out[i * 4] = r; out[i * 4 + 1] = g; out[i * 4 + 2] = bl; out[i * 4 + 3] = 255
+    }
+  })
+}
+
+// --- taste over many pictures ------------------------------------------------
+
+export interface TasteTrait { title: string; value: string; count: number }
+
+export interface Taste {
+  pictures: number
+  traits: TasteTrait[]
+  /** The colours that come back across the pictures, largest first. */
+  colours: { hex: string; share: number }[]
+}
+
+/** What most of the pictures have in common. */
+export function findTaste(passports: VisualPassport[]): Taste {
+  const most = (title: string, values: string[]): TasteTrait => {
+    const counts = new Map<string, number>()
+    for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1)
+    const [value, count] = [...counts.entries()].sort((p, q) => q[1] - p[1])[0] ?? ['—', 0]
+    return { title, value, count }
+  }
+  const traits = [
+    most('Lightness', passports.map((p) => p.brightness.label)),
+    most('Contrast', passports.map((p) => p.contrast.label)),
+    most('Saturation', passports.map((p) => p.saturation.label)),
+    most('Temperature', passports.map((p) => p.temperature.label)),
+    most('Harmony', passports.map((p) => p.harmony.split(':')[0])),
+    most('Accents', passports.map((p) => (p.accents.length ? 'Has small bright accents' : 'No accents'))),
+    most('Visual weight', passports.map((p) => p.weightCenter.label)),
+    most('Detail', passports.map((p) => p.detail.label)),
+    most('Lines', passports.map((p) => p.lines.label)),
+  ].sort((p, q) => q.count - p.count)
+
+  // The palettes together, close colours merged.
+  const merged: { lab: [number, number, number]; share: number }[] = []
+  for (const passport of passports) {
+    for (const color of [...passport.palette, ...passport.accents]) {
+      const lab = hexToLab(color.hex)
+      const share = color.share / passports.length
+      const near = merged.find((m) => Math.hypot(m.lab[0] - lab[0], m.lab[1] - lab[1], m.lab[2] - lab[2]) < 12)
+      if (near) {
+        const sum = near.share + share
+        near.lab = near.lab.map((v, n) => (v * near.share + lab[n] * share) / sum) as [number, number, number]
+        near.share = sum
+      } else merged.push({ lab, share })
+    }
+  }
+  const colours = merged
+    .sort((p, q) => q.share - p.share)
+    .slice(0, 10)
+    .map((m) => ({ hex: toHex(...labToRgb(...m.lab)), share: m.share }))
+  return { pictures: passports.length, traits, colours }
+}

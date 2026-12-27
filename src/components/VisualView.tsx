@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Copy, FolderOpen, Trash2 } from 'lucide-react'
+import { ArrowLeft, Copy, FolderOpen, Sparkles, Trash2 } from 'lucide-react'
+import { analyzeExtras, renderWhatIf } from '../lib/visualExtras'
+import type { VisualExtras, WhatIf } from '../lib/visualExtras'
+import { ExtraSections, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
 import { getPictureUrl, getThumbnailUrl } from '../lib/storage'
 import { analyzePicture, buildScheme, renderMono, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
 import type { SchemeMap } from '../lib/visualAnalysis'
@@ -37,6 +40,8 @@ export default function VisualView() {
   const [open, setOpen] = useState<{ id: string; url: Promise<string>; visual?: Visual } | null>(null)
   const [visuals, setVisuals] = useState<Visual[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [tasteOpen, setTasteOpen] = useState(false)
+  const tastePictures = useMemo(() => (visuals ?? []).map((visual) => ({ id: visual.id, url: () => openShown(visual) })), [visuals])
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -78,7 +83,14 @@ export default function VisualView() {
 
   return (
     <div className="pb-16">
-      {open ? (
+      {tasteOpen && !open ? (
+        <>
+          <button type="button" onClick={() => setTasteOpen(false)} className="mb-3 flex items-center gap-1.5 rounded-full py-1.5 pr-3 text-sm font-medium text-neutral-700 hover:text-neutral-950">
+            <ArrowLeft size={18} /> Back
+          </button>
+          <TastePanel pictures={tastePictures} />
+        </>
+      ) : open ? (
         <>
           {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
           <VisualBreakdown
@@ -101,6 +113,11 @@ export default function VisualView() {
               >
                 <FolderOpen size={20} /> Open from device
               </button>
+              {visuals && visuals.length >= 2 && (
+                <button type="button" onClick={() => setTasteOpen(true)} className="flex items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-3 py-2.5 font-semibold text-neutral-800 hover:border-neutral-400">
+                  <Sparkles size={18} /> Your taste
+                </button>
+              )}
             </div>
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={openFile} />
           </div>
@@ -159,6 +176,10 @@ function VisualBreakdown({ url, onBack, onDelete }: { url: Promise<string>; onBa
   const [squint, setSquint] = useState(false)
   const [mono, setMono] = useState<string | null>(null)
   const [picked, setPicked] = useState<number | null>(null)
+  const [extras, setExtras] = useState<VisualExtras | null>(null)
+  // The picture changed in one way, to see what that part does; off when null.
+  const [whatIf, setWhatIf] = useState<WhatIf | null>(null)
+  const [whatIfUrl, setWhatIfUrl] = useState<string | null>(null)
 
   // The colours a tap on the picture chooses from.
   const pickColors = useMemo(() => {
@@ -194,7 +215,11 @@ function VisualBreakdown({ url, onBack, onDelete }: { url: Promise<string>; onBa
       if (!active) return
       setImage(picture)
       // Let the picture appear first: the measuring takes a moment on slow phones.
-      window.setTimeout(() => { if (active) setPassport(analyzePicture(picture)) }, 30)
+      window.setTimeout(() => {
+        if (!active) return
+        setPassport(analyzePicture(picture))
+        window.setTimeout(() => { if (active) setExtras(analyzeExtras(picture)) }, 30)
+      }, 30)
     }
     picture.onerror = () => { if (active) setFailed(true) }
     picture.src = source
@@ -226,7 +251,23 @@ function VisualBreakdown({ url, onBack, onDelete }: { url: Promise<string>; onBa
     })
   }
 
-  const shown = showMono && mono ? mono : source
+  useEffect(() => {
+    if (!image || !passport || !whatIf) return
+    let created: string | null = null
+    let active = true
+    renderWhatIf(image, whatIf, passport).toBlob((blob) => {
+      if (!active || !blob) return
+      created = URL.createObjectURL(blob)
+      setWhatIfUrl(created)
+    })
+    return () => {
+      active = false
+      setWhatIfUrl(null)
+      if (created) URL.revokeObjectURL(created)
+    }
+  }, [image, passport, whatIf])
+
+  const shown = whatIf && whatIfUrl ? whatIfUrl : showMono && mono ? mono : source
 
   // A tap on an empty place, away from the pictures and the controls, lets go of the chosen colour.
   function letGo(event: React.MouseEvent) {
@@ -304,7 +345,7 @@ function VisualBreakdown({ url, onBack, onDelete }: { url: Promise<string>; onBa
               </button>
             ))}
           </div>
-          {panel === 'passport' && (passport ? <PassportTable passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => setTones((current) => (current === value ? undefined : value))} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
+          {panel === 'passport' && (passport ? <PassportTable passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} whatIf={whatIf} onWhatIf={(kind) => { setTones(undefined); setWhatIf((current) => (current === kind ? null : kind)) }} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
           {panel === 'paints' && <MixPanel />}
         </div>
       </div>
@@ -657,7 +698,7 @@ function GridPreviews({ source, passport, active, onOpen }: { source: string; pa
   )
 }
 
-function PassportTable({ passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints }: { passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
+function PassportTable({ passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, whatIf, onWhatIf }: { extras: VisualExtras | null; whatIf: WhatIf | null; onWhatIf: (kind: WhatIf) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
   const [copied, setCopied] = useState<string | null>(null)
   const [recipesOpen, setRecipesOpen] = useState(false)
   const { palette, accents, temperature, symmetry, lines, rhythm } = passport
@@ -705,6 +746,11 @@ function PassportTable({ passport, source, image, scheme, highlight, grids, tone
             {recipesOpen && <RecipeList colors={[...palette, ...accents]} onAddPaints={onAddPaints} />}
           </div>
         </details>
+      </section>
+
+      <section>
+        <h2 className="mb-2 text-lg font-bold">What if</h2>
+        <WhatIfPreviews image={image} passport={passport} active={whatIf} onOpen={onWhatIf} />
       </section>
 
       <section>
@@ -758,6 +804,8 @@ function PassportTable({ passport, source, image, scheme, highlight, grids, tone
         </div>
       </section>
 
+      {extras ? <ExtraSections source={source} extras={extras} /> : <p className="text-sm text-neutral-500">Measuring focus, edges and light…</p>}
+
       <section>
         <h2 className="mb-2 text-lg font-bold">Symmetry</h2>
         <div className="rounded-lg border border-neutral-200 bg-white p-3">
@@ -805,6 +853,8 @@ function PassportTable({ passport, source, image, scheme, highlight, grids, tone
           </Card>
         </div>
       </section>
+
+      <TransferSection passport={passport} colors={[...palette, ...accents]} onAddPaints={onAddPaints} />
     </div>
   )
 }
