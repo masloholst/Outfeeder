@@ -1,6 +1,8 @@
 import { asPromise, runTransaction, TABLES } from './localDatabase'
 import type { Row, Table } from './localDatabase'
 import { getLocalProjectId, listLocalProjects } from './projects'
+import { localVisualsKey, readLocalVisuals, writeLocalVisuals } from './visuals'
+import type { Visual } from './visuals'
 
 // File layout: signature, header length (uint32), JSON header, then all images one after another.
 const SIGNATURE = 'OUTFEEDER1'
@@ -23,6 +25,8 @@ export class InvalidBackupError extends Error {
 interface BackupHeader {
   tables: Record<Table, Row[]>
   files: { key: string; type: string; size: number }[]
+  /** Pictures of the Visual section. Missing in older backups. */
+  visuals?: Visual[]
 }
 
 export function getLastBackup() {
@@ -61,6 +65,7 @@ export async function downloadBackup() {
     }
     return { header, blobs }
   })
+  header.visuals = readLocalVisuals(localVisualsKey())
   const headerBytes = new TextEncoder().encode(JSON.stringify(header))
   const length = new DataView(new ArrayBuffer(4))
   length.setUint32(0, headerBytes.length)
@@ -134,4 +139,10 @@ export async function restoreBackup(file: File) {
     }
     for (const { key, blob } of files) await addMissing(transaction.objectStore('files'), key, blob, key)
   })
+  if (Array.isArray(header.visuals)) {
+    const key = localVisualsKey()
+    const current = readLocalVisuals(key)
+    const missing = header.visuals.filter((visual) => !current.some((entry) => entry.id === visual.id))
+    if (missing.length) writeLocalVisuals([...current, ...missing], key)
+  }
 }

@@ -1,0 +1,89 @@
+import { backend, currentUserId, inProject, isAccount, projectFields, workKey } from './backend'
+import { getLocalProjectId } from './projects'
+
+// Pictures kept in the Visual section, apart from Inspo. Their files sit in the outfits bucket.
+export interface Visual {
+  id: string
+  image_path: string
+  created_at: string
+}
+
+export class VisualsUnavailableError extends Error {
+  constructor() {
+    super('Saving pictures in Visual isn’t set up for your account yet. The picture is shown, but not saved.')
+  }
+}
+
+// On the device the list lives in localStorage, one list per project. The pictures themselves are
+// saved with the other photos, so they are also in the backup.
+const localKey = (key: string) => `outfeeder:visuals:${key}`
+
+function isVisual(entry: unknown): entry is Visual {
+  const value = entry as Visual | null
+  return typeof value?.id === 'string' && typeof value.image_path === 'string' && typeof value.created_at === 'string'
+}
+
+export function readLocalVisuals(key = workKey()): Visual[] {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(localKey(key)) ?? '[]')
+    return Array.isArray(list) ? list.filter(isVisual) : []
+  } catch {
+    return []
+  }
+}
+
+export function writeLocalVisuals(list: Visual[], key = workKey()) {
+  localStorage.setItem(localKey(key), JSON.stringify(list))
+}
+
+/** The key of the device project that is open, for the backup. */
+export function localVisualsKey() {
+  const projectId = getLocalProjectId()
+  return projectId ? `local:${projectId}` : 'local'
+}
+
+const newestFirst = (a: Visual, b: Visual) => b.created_at.localeCompare(a.created_at)
+
+export async function listVisuals(): Promise<Visual[]> {
+  if (!isAccount()) return readLocalVisuals().sort(newestFirst)
+  const { data, error } = await inProject(backend.from('visuals').select('*').eq('user_id', currentUserId))
+    .order('created_at', { ascending: false })
+  // An account whose database has no place for them yet simply has none.
+  if (error) return []
+  return (data as Visual[]) ?? []
+}
+
+export async function addVisual(file: Blob, name: string): Promise<Visual> {
+  const id = crypto.randomUUID()
+  const extension = name.split('.').pop()?.toLowerCase() || 'jpg'
+  const visual = { id, image_path: `${currentUserId}/visual-${id}.${extension}`, created_at: new Date().toISOString() }
+  if (isAccount()) {
+    // The row first: if the account can't keep Visual pictures, no file is left behind.
+    const { error } = await backend.from('visuals').insert({ ...visual, user_id: currentUserId, ...projectFields() })
+    if (error) {
+      if (/visuals|schema cache|does not exist/i.test(error.message)) throw new VisualsUnavailableError()
+      throw error
+    }
+    const upload = await backend.storage.from('outfits').upload(visual.image_path, file, { contentType: file.type, upsert: false })
+    if (upload.error) {
+      await backend.from('visuals').delete().eq('id', id)
+      throw upload.error
+    }
+    return visual
+  }
+  const upload = await backend.storage.from('outfits').upload(visual.image_path, file, { contentType: file.type, upsert: false })
+  if (upload.error) throw upload.error
+  writeLocalVisuals([visual, ...readLocalVisuals()])
+  return visual
+}
+
+export async function deleteVisual(visual: Visual) {
+  if (isAccount()) {
+    const { error } = await backend.from('visuals').delete().eq('id', visual.id)
+    if (error) throw error
+  } else {
+    writeLocalVisuals(readLocalVisuals().filter((entry) => entry.id !== visual.id))
+  }
+  // A file left behind only takes space, so its removal may fail quietly.
+  await backend.storage.from('outfits').remove([visual.image_path])
+}

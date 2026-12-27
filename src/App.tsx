@@ -40,7 +40,8 @@ import AccountMenu from './components/AccountMenu'
 import AuthScreen from './components/AuthScreen'
 import DeviceMenu from './components/DeviceMenu'
 import AppHeader from './components/AppHeader'
-import ProjectMenu from './components/ProjectMenu'
+import VisualView from './components/VisualView'
+import { ProjectsContext } from './lib/projectsContext'
 import BackupReminder from './components/BackupReminder'
 import GuestViewToggle from './components/GuestViewToggle'
 import NavTab, { NAV_CLASS } from './components/NavTab'
@@ -57,14 +58,15 @@ import { fillRows, getMaxFillScale } from './lib/filledRows'
 import type { Size } from './lib/justifiedLayout'
 import type { Category, Item, Outfit, OutfitStatus } from './types'
 
-type Tab = 'outfits' | 'library'
+type Tab = 'outfits' | 'library' | 'visual'
 
 const OUTFIT_STATUSES: OutfitStatus[] = ['outfits', 'in_progress', 'analyzed']
 
 function useAppNavigation() {
-  const [tab, setTab] = useState<Tab>(() =>
-    new URLSearchParams(window.location.search).get('view') === 'library' ? 'library' : 'outfits'
-  )
+  const [tab, setTab] = useState<Tab>(() => {
+    const view = new URLSearchParams(window.location.search).get('view')
+    return view === 'library' || view === 'visual' ? view : 'outfits'
+  })
   const [selectedStatus, setSelectedStatus] = useState<OutfitStatus>(() => {
     const status = new URLSearchParams(window.location.search).get('status')
     return status === 'in_progress' || status === 'analyzed' ? status : 'outfits'
@@ -352,6 +354,7 @@ function OutfitsView({
   onOpen,
   onCompleteAnalysis,
   onShowLibrary,
+  onShowVisual,
   addPhotoRequested,
   onAddPhotoRequestHandled,
 }: {
@@ -370,6 +373,7 @@ function OutfitsView({
   onOpen: (outfit: Outfit) => void
   onCompleteAnalysis: () => void
   onShowLibrary: () => void
+  onShowVisual: () => void
   addPhotoRequested: boolean
   onAddPhotoRequestHandled: () => void
 }) {
@@ -613,6 +617,7 @@ function OutfitsView({
             />
           ))}
           <NavTab section="library" onSelect={onShowLibrary} />
+          <NavTab section="visual" onSelect={onShowVisual} />
         </nav>
         {selectedStatus === 'in_progress' && analysisOutfit ? (
           <AnalysisView
@@ -1598,12 +1603,13 @@ const detectLibraryCollision: CollisionDetection = (args) => {
   })
 }
 
-function LibraryView({ categories, setCategories, items, setItems, onSelectStatus }: {
+function LibraryView({ categories, setCategories, items, setItems, onSelectStatus, onShowVisual }: {
   categories: Category[]
   setCategories: React.Dispatch<React.SetStateAction<Category[]>>
   items: Item[]
   setItems: React.Dispatch<React.SetStateAction<Item[]>>
   onSelectStatus: (status: OutfitStatus) => void
+  onShowVisual: () => void
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [libraryError, setLibraryError] = useState<string | null>(null)
@@ -1766,6 +1772,7 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
           <NavTab key={status} section={status} onSelect={() => onSelectStatus(status)} />
         ))}
         <NavTab section="library" selected />
+        <NavTab section="visual" onSelect={onShowVisual} />
       </nav>
       {libraryError && <p role="alert" className="mb-3 text-sm text-red-700">{libraryError}</p>}
       {categoryToDelete && (
@@ -2048,9 +2055,8 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
           setTab('outfits')
           setAddPhotoRequested(true)
         }}
-        project={projects && <ProjectMenu projects={projects} />}
       >
-        {menu}
+        <ProjectsContext value={projects}>{menu}</ProjectsContext>
       </AppHeader>
       {notice && <p role="status" className="bg-emerald-100 px-4 py-2 text-center text-sm text-emerald-900">{notice}</p>}
       {loadError && (
@@ -2094,6 +2100,7 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
             onOpen={(outfit) => void openAnalysis(outfit)}
             onCompleteAnalysis={() => void completeAnalysis()}
             onShowLibrary={() => setTab('library')}
+            onShowVisual={() => setTab('visual')}
             addPhotoRequested={addPhotoRequested}
             onAddPhotoRequestHandled={() => setAddPhotoRequested(false)}
           />
@@ -2105,6 +2112,21 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
             items={items}
             setItems={setItems}
             onSelectStatus={(status) => { setSelectedStatus(status); setTab('outfits') }}
+            onShowVisual={() => setTab('visual')}
+          />
+        )}
+        {tab === 'visual' && (
+          <VisualView
+            outfits={outfits}
+            nav={(
+              <nav className={NAV_CLASS}>
+                {OUTFIT_STATUSES.map((status) => (
+                  <NavTab key={status} section={status} onSelect={() => { setSelectedStatus(status); setTab('outfits') }} />
+                ))}
+                <NavTab section="library" onSelect={() => setTab('library')} />
+                <NavTab section="visual" selected />
+              </nav>
+            )}
           />
         )}
       </div>

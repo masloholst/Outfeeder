@@ -15,7 +15,7 @@ export let currentProjectId: string | null = getLocalProjectId()
 // False while the account's database has no projects yet: then everything is the main project.
 let accountHasProjects = false
 
-const isAccount = () => backend !== local
+export const isAccount = () => backend !== local
 
 export function selectBackend(accountUserId: string | null) {
   const useAccount = accountUserId !== null && supabase !== null

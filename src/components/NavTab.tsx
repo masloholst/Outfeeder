@@ -1,6 +1,6 @@
-import { Heart, Search, Shirt } from 'lucide-react'
+import { Heart, Palette, Search, Shirt } from 'lucide-react'
 
-export type NavSection = 'outfits' | 'in_progress' | 'analyzed' | 'library'
+export type NavSection = 'outfits' | 'in_progress' | 'analyzed' | 'library' | 'visual'
 
 function HangerIcon({ className }: { className?: string }) {
   return (
@@ -24,10 +24,11 @@ const SECTIONS = {
   in_progress: { label: 'In progress', Icon: Search },
   analyzed: { label: 'Outfits', Icon: HangerIcon },
   library: { label: 'Items', Icon: Shirt },
+  visual: { label: 'Visual', Icon: Palette },
 }
 
 // Sticks right below the app header, which is h-12 on phones and h-14 on wider screens.
-export const NAV_CLASS = 'sticky top-12 z-[15] -mt-5 mb-5 grid grid-cols-4 border-b border-neutral-200 bg-[#f7f7f5] pt-1 sm:top-14 sm:-mt-3 sm:flex sm:items-end sm:gap-6 sm:pt-3'
+export const NAV_CLASS = 'sticky top-12 z-[15] -mt-5 mb-5 grid grid-cols-5 border-b border-neutral-200 bg-[#f7f7f5] pt-1 sm:top-14 sm:-mt-3 sm:flex sm:items-end sm:gap-6 sm:pt-3'
 
 /** Icon above the label on phones, icon next to the label on wider screens. */
 export default function NavTab({ section, selected = false, highlighted = false, buttonRef, onSelect }: {
@@ -44,7 +45,7 @@ export default function NavTab({ section, selected = false, highlighted = false,
       type="button"
       aria-current={selected ? 'page' : undefined}
       onClick={onSelect}
-      className={`-mb-px flex min-w-0 flex-col items-center gap-1 border-b-[3px] px-1 pb-2 transition sm:flex-row sm:gap-1.5 sm:border-b-2 ${
+      className={`-mb-px flex min-w-0 flex-col items-center gap-1 border-b-[3px] px-0.5 pb-2 transition sm:flex-row sm:gap-1.5 sm:border-b-2 ${
         selected
           ? 'border-emerald-700 text-neutral-900'
           : 'border-transparent text-neutral-600 hover:text-neutral-900'
@@ -55,7 +56,7 @@ export default function NavTab({ section, selected = false, highlighted = false,
         strokeWidth={1.75}
         className={`h-7 w-7 shrink-0 sm:h-5 sm:w-5 ${selected ? 'text-emerald-700' : ''}`}
       />
-      <span className={`whitespace-nowrap text-[13px] sm:text-base ${selected ? 'font-semibold' : 'font-medium'}`}>{label}</span>
+      <span className={`whitespace-nowrap text-[12px] min-[400px]:text-[13px] sm:text-base ${selected ? 'font-semibold' : 'font-medium'}`}>{label}</span>
     </button>
   )
 }
