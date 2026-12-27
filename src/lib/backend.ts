@@ -19,6 +19,9 @@ export const isAccount = () => backend !== local
 
 export function selectBackend(accountUserId: string | null) {
   const useAccount = accountUserId !== null && supabase !== null
+  // The same account again, as after a token refresh: the open project stays. Forgetting it here
+  // showed Main as open while the pictures were still those of another project.
+  if ((useAccount ? supabase! : local) === backend && (useAccount ? accountUserId : LOCAL_USER_ID) === currentUserId) return
   backend = useAccount ? supabase! : local
   currentUserId = useAccount ? accountUserId : LOCAL_USER_ID
   // The device database is chosen when the page opens, so the device project is fixed until then.
