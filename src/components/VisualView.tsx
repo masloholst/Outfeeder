@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Copy, FolderOpen, Sparkles, Trash2 } from 'lucide-react'
-import { WHAT_IFS, analyzeExtras, renderWhatIf } from '../lib/visualExtras'
-import type { VisualExtras, WhatIf } from '../lib/visualExtras'
+import { WHAT_IFS, analyzeExtras, renderHidden, renderWhatIf } from '../lib/visualExtras'
+import type { HiddenPart, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { ExtraSections, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
 import { getPictureUrl, getThumbnailUrl } from '../lib/storage'
 import { analyzePicture, buildScheme, renderMono, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
@@ -203,6 +203,10 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
   // The picture changed in one way, to see what that part does; off when null.
   const [whatIf, setWhatIf] = useState<WhatIf | null>(null)
   const [whatIfUrl, setWhatIfUrl] = useState<string | null>(null)
+  // Taps hide parts of the picture, to see what it does without them.
+  const [hiding, setHiding] = useState(false)
+  const [hiddenParts, setHiddenParts] = useState<HiddenPart[]>([])
+  const [hiddenUrl, setHiddenUrl] = useState<string | null>(null)
 
   // The colours a tap on the picture chooses from.
   const pickColors = useMemo(() => {
@@ -232,8 +236,14 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
   }, [extras])
 
   function pick(event: React.MouseEvent<HTMLImageElement>) {
-    if (!scheme || !pickable) return
+    if (!scheme) return
     const box = event.currentTarget.getBoundingClientRect()
+    if (hiding) {
+      const part = { x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height }
+      setHiddenParts((current) => [...current, part])
+      return
+    }
+    if (!pickable) return
     const index = schemeColorAt(scheme, (event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height)
     setPicked((current) => (current === index ? null : index))
   }
@@ -304,6 +314,22 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
     }
   }, [image, passport, whatIf])
 
+  useEffect(() => {
+    if (!image || !scheme || hiddenParts.length === 0) return
+    let created: string | null = null
+    let active = true
+    renderHidden(image, scheme, hiddenParts).toBlob((blob) => {
+      if (!active || !blob) return
+      created = URL.createObjectURL(blob)
+      setHiddenUrl(created)
+    })
+    return () => {
+      active = false
+      setHiddenUrl(null)
+      if (created) URL.revokeObjectURL(created)
+    }
+  }, [image, scheme, hiddenParts])
+
   const shown = whatIf && whatIfUrl ? whatIfUrl : showMono && mono ? mono : source
 
   // A tap on an empty place, away from the pictures and the controls, lets go of the chosen colour.
@@ -340,7 +366,8 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
           {!image && !failed && <div className="py-16"><CatLoader /></div>}
           {image && shown && (() => {
             // With a "what if" chosen, the picture as it is and the changed one side by side.
-            const compare = whatIf !== null && whatIfUrl !== null
+            const hidingShown = hiddenParts.length > 0 && hiddenUrl !== null && whatIf === null
+            const compare = hidingShown || (whatIf !== null && whatIfUrl !== null)
             const one = (src: string, label?: string) => (
               <figure className="relative m-0 min-w-0">
                 <img
@@ -350,7 +377,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
                   style={{ filter: squint ? 'blur(4px)' : undefined }}
                   onClick={pick}
                   title={pickable ? 'Tap a place to see its colour and how to mix it' : undefined}
-                  className={`block h-auto w-full rounded-md ${pickable ? 'cursor-crosshair' : ''}`}
+                  className={`block h-auto w-full rounded-md ${pickable || hiding ? 'cursor-crosshair' : ''}`}
                 />
                 {grids.size > 0 && <GridOverlay grids={grids} />}
                 {grids.has('weight') && passport && <WeightMark passport={passport} />}
@@ -368,7 +395,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
                 {compare ? (
                   <>
                     {one(showMono && mono ? mono : source!, 'Original')}
-                    {one(whatIfUrl!, WHAT_IFS.find((entry) => entry.key === whatIf)?.label)}
+                    {hidingShown ? one(hiddenUrl!, 'Parts hidden') : one(whatIfUrl!, WHAT_IFS.find((entry) => entry.key === whatIf)?.label)}
                   </>
                 ) : one(shown)}
               </div>
@@ -399,7 +426,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
               </button>
             ))}
           </div>
-          {panel === 'passport' && (passport ? <PassportTable pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} whatIf={whatIf} onWhatIf={(kind) => { setTones(undefined); setWhatIf((current) => (current === kind ? null : kind)) }} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
+          {panel === 'passport' && (passport ? <PassportTable pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} whatIf={whatIf} onWhatIf={(kind) => { setTones(undefined); setWhatIf((current) => (current === kind ? null : kind)) }} hiding={hiding} hiddenCount={hiddenParts.length} onHiding={() => { setWhatIf(null); setPicked(null); setHiding((value) => !value) }} onUndoHide={() => setHiddenParts((current) => current.slice(0, -1))} onShowAll={() => setHiddenParts([])} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
           {panel === 'paints' && <MixPanel />}
         </div>
       </div>
@@ -752,7 +779,7 @@ function GridPreviews({ source, passport, active, onOpen }: { source: string; pa
   )
 }
 
-function PassportTable({ pictureKey, passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, whatIf, onWhatIf }: { pictureKey: string; extras: VisualExtras | null; whatIf: WhatIf | null; onWhatIf: (kind: WhatIf) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
+function PassportTable({ pictureKey, hiding, hiddenCount, onHiding, onUndoHide, onShowAll, passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, whatIf, onWhatIf }: { pictureKey: string; hiding: boolean; hiddenCount: number; onHiding: () => void; onUndoHide: () => void; onShowAll: () => void; extras: VisualExtras | null; whatIf: WhatIf | null; onWhatIf: (kind: WhatIf) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
   const [copied, setCopied] = useState<string | null>(null)
   const [recipesOpen, setRecipesOpen] = useState(false)
   const { palette, accents, temperature, symmetry, lines, rhythm } = passport
@@ -805,6 +832,23 @@ function PassportTable({ pictureKey, passport, source, image, scheme, highlight,
       <section>
         <h2 className="mb-2 text-lg font-bold">What if</h2>
         <WhatIfPreviews pictureKey={pictureKey} image={image} passport={passport} active={whatIf} onOpen={onWhatIf} />
+        <div className="mt-2 rounded-lg border border-neutral-200 bg-white p-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold">Hide parts</p>
+              <p className="text-xs text-neutral-500">{hiding ? 'Tap a place on the picture to hide it.' : 'Take away one part at a time and see if the picture still works.'}</p>
+            </div>
+            <button type="button" aria-pressed={hiding} onClick={onHiding} className={`shrink-0 rounded-lg px-3 py-2 text-sm font-semibold ${hiding ? 'bg-emerald-700 text-white hover:bg-emerald-800' : 'border border-neutral-300 text-neutral-800 hover:border-neutral-400'}`}>
+              {hiding ? 'Done' : 'Start'}
+            </button>
+          </div>
+          {hiddenCount > 0 && (
+            <div className="mt-2 flex gap-2">
+              <button type="button" onClick={onUndoHide} className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold text-neutral-700 hover:border-neutral-400">Undo</button>
+              <button type="button" onClick={onShowAll} className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold text-neutral-700 hover:border-neutral-400">Show all</button>
+            </div>
+          )}
+        </div>
       </section>
 
       <section>

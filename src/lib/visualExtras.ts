@@ -402,6 +402,168 @@ export function analyzeExtras(image: HTMLImageElement): VisualExtras {
 
 // --- what if -----------------------------------------------------------------
 
+/**
+ * Small points much lighter than what is around them, like a string of city lights: an accent
+ * even when they are pale. Large light shapes, like a figure, are left alone.
+ */
+function findSparkles(lab: Float32Array, soft: Uint8ClampedArray, width: number, height: number) {
+  const count = width * height
+  const bright = new Uint8Array(count)
+  for (let i = 0; i < count; i++) {
+    const around = toLab(soft[i * 4], soft[i * 4 + 1], soft[i * 4 + 2])[0]
+    // Only on a dark ground, so the light fur of a figure is not taken for a string of lights.
+    if (lab[i * 3] - around > 10 && around < 40) bright[i] = 1
+  }
+  const out = new Uint8Array(count)
+  const seen = new Uint8Array(count)
+  const limit = Math.max(6, count * 0.0015)
+  const stack: number[] = [], piece: number[] = []
+  for (let start = 0; start < count; start++) {
+    if (!bright[start] || seen[start]) continue
+    stack.push(start); seen[start] = 1; piece.length = 0
+    while (stack.length) {
+      const i = stack.pop()!
+      piece.push(i)
+      const x = i % width
+      for (const j of [x > 0 ? i - 1 : -1, x < width - 1 ? i + 1 : -1, i - width, i + width]) {
+        if (j >= 0 && j < count && bright[j] && !seen[j]) { seen[j] = 1; stack.push(j) }
+      }
+    }
+    if (piece.length > limit) continue
+    // Lights stand alone on the dark: a speck at the edge of a light figure is not one.
+    let ring = 0, ringCount = 0
+    for (const i of piece) {
+      const x = i % width
+      for (const j of [x > 2 ? i - 3 : -1, x < width - 3 ? i + 3 : -1, i - 3 * width, i + 3 * width]) {
+        if (j >= 0 && j < count && !bright[j]) { ring = Math.max(ring, lab[j * 3]); ringCount++ }
+      }
+    }
+    if (ringCount && ring > 45) continue
+    // A little around each point too, so its glow goes with it.
+    for (const i of piece) {
+      const x = i % width
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const xx = x + dx, j = i + dy * width + dx
+        if (xx >= 0 && xx < width && j >= 0 && j < count) out[j] = 1
+      }
+    }
+  }
+  return out
+}
+
+/** Parts of a scheme that are hidden: for each, the colour and one point inside it. */
+export interface HiddenPart { x: number; y: number }
+
+/** The patch of the scheme under a point: all touching points of the same colour. */
+function schemePatch(index: Uint8Array, width: number, height: number, part: HiddenPart, into: Uint8Array) {
+  const start = Math.min(height - 1, Math.floor(part.y * height)) * width + Math.min(width - 1, Math.floor(part.x * width))
+  const label = index[start]
+  const stack = [start]
+  into[start] = 1
+  while (stack.length) {
+    const i = stack.pop()!
+    const x = i % width
+    for (const j of [x > 0 ? i - 1 : -1, x < width - 1 ? i + 1 : -1, i - width, i + width]) {
+      if (j >= 0 && j < index.length && !into[j] && index[j] === label) { into[j] = 1; stack.push(j) }
+    }
+  }
+}
+
+/**
+ * Fills the hidden points from the kept ones around them, near ones counting most: the picture is
+ * averaged down to smaller and smaller copies over the kept points only, then the holes are filled
+ * back up from those copies. Big holes get the colour of their wide surroundings, small ones of
+ * their close ones.
+ */
+function fillHoles(data: Uint8ClampedArray, keep: Float32Array, width: number, height: number) {
+  type Level = { w: number; h: number; colour: Float32Array; weight: Float32Array }
+  const first: Level = { w: width, h: height, colour: new Float32Array(width * height * 3), weight: Float32Array.from(keep) }
+  for (let i = 0; i < width * height; i++) for (let c = 0; c < 3; c++) first.colour[i * 3 + c] = data[i * 4 + c] * keep[i]
+  const levels = [first]
+  while (levels[levels.length - 1].w > 1 || levels[levels.length - 1].h > 1) {
+    const upper = levels[levels.length - 1]
+    const w = Math.max(1, Math.ceil(upper.w / 2)), h = Math.max(1, Math.ceil(upper.h / 2))
+    const colour = new Float32Array(w * h * 3), weight = new Float32Array(w * h)
+    for (let y = 0; y < upper.h; y++) {
+      for (let x = 0; x < upper.w; x++) {
+        const from = y * upper.w + x, to = (y >> 1) * w + (x >> 1)
+        weight[to] += upper.weight[from]
+        for (let c = 0; c < 3; c++) colour[to * 3 + c] += upper.colour[from * 3 + c]
+      }
+    }
+    levels.push({ w, h, colour, weight })
+  }
+  // Back up: a point with little kept around it takes the colour of the smaller copy.
+  for (let n = levels.length - 2; n >= 0; n--) {
+    const level = levels[n], lower = levels[n + 1]
+    for (let y = 0; y < level.h; y++) {
+      for (let x = 0; x < level.w; x++) {
+        const i = y * level.w + x
+        const known = Math.min(1, level.weight[i])
+        if (known >= 1) continue
+        // The smaller copy read smoothly between its points, so the fill has no blocks.
+        const fx = Math.min(lower.w - 1, Math.max(0, (x + 0.5) / 2 - 0.5)), fy = Math.min(lower.h - 1, Math.max(0, (y + 0.5) / 2 - 0.5))
+        const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(lower.w - 1, x0 + 1), y1 = Math.min(lower.h - 1, y0 + 1)
+        const tx = fx - x0, ty = fy - y0
+        const corners: [number, number][] = [[y0 * lower.w + x0, (1 - tx) * (1 - ty)], [y0 * lower.w + x1, tx * (1 - ty)], [y1 * lower.w + x0, (1 - tx) * ty], [y1 * lower.w + x1, tx * ty]]
+        const scale = level.weight[i] > 0 ? 1 / level.weight[i] : 0
+        for (let c = 0; c < 3; c++) {
+          let fill = 0
+          for (const [j, share] of corners) fill += lower.colour[j * 3 + c] / (lower.weight[j] || 1) * share
+          const own = level.colour[i * 3 + c] * scale
+          level.colour[i * 3 + c] = own * known + fill * (1 - known)
+        }
+        level.weight[i] = 1
+      }
+    }
+  }
+  for (let i = 0; i < width * height; i++) {
+    if (keep[i] >= 1) continue
+    for (let c = 0; c < 3; c++) data[i * 4 + c] = first.colour[i * 3 + c]
+  }
+}
+
+/**
+ * The picture with some patches of its scheme taken away and filled from what is around them,
+ * to see what the picture does without them.
+ */
+export function renderHidden(image: HTMLImageElement, scheme: { index: Uint8Array; width: number; height: number }, parts: HiddenPart[], maxSide = 900) {
+  const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight))
+  const width = Math.max(1, Math.round(image.naturalWidth * scale)), height = Math.max(1, Math.round(image.naturalHeight * scale))
+  const hidden = new Uint8Array(scheme.width * scheme.height)
+  for (const part of parts) schemePatch(scheme.index, scheme.width, scheme.height, part, hidden)
+
+  // The hole at full size, a little larger so no rim stays.
+  const hole = toCanvas(scheme.width, scheme.height, (out) => {
+    for (let i = 0; i < hidden.length; i++) { out[i * 4 + 3] = hidden[i] ? 255 : 0 }
+  })
+  const holeBig = document.createElement('canvas')
+  holeBig.width = width
+  holeBig.height = height
+  const holeContext = holeBig.getContext('2d')!
+  holeContext.filter = `blur(${Math.max(2, width / 120)}px)`
+  holeContext.drawImage(hole, 0, 0, width, height)
+  holeContext.filter = 'none'
+  holeContext.globalCompositeOperation = 'source-in'
+  holeContext.fillStyle = '#000'
+  holeContext.fillRect(0, 0, width, height)
+
+  // The picture, and how much of each point is kept (1) or hidden (0).
+  const base = document.createElement('canvas')
+  base.width = width
+  base.height = height
+  const baseContext = base.getContext('2d', { willReadFrequently: true })!
+  baseContext.drawImage(image, 0, 0, width, height)
+  const pixels = baseContext.getImageData(0, 0, width, height)
+  const holeAlpha = holeBig.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, width, height).data
+  const keep = new Float32Array(width * height)
+  for (let i = 0; i < keep.length; i++) keep[i] = holeAlpha[i * 4 + 3] > 20 ? 0 : 1
+  fillHoles(pixels.data, keep, width, height)
+  baseContext.putImageData(pixels, 0, 0)
+  const out = base
+  return out
+}
+
 /** The picture drawn small, already flipped, cropped, padded or softened when the change needs it. */
 function readChanged(image: HTMLImageElement, kind: WhatIf, maxSide: number) {
   const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight))
@@ -463,6 +625,7 @@ export function renderWhatIf(image: HTMLImageElement, kind: WhatIf, passport: Vi
   meanL /= count
 
   let soft: Uint8ClampedArray | null = null
+  let sparkles: Uint8Array | null = null
   const accents = passport.accents.map((color) => hexToLab(color.hex))
   if (kind === 'no-accents') {
     // What lies around the accents, to paint over them.
@@ -478,6 +641,7 @@ export function renderWhatIf(image: HTMLImageElement, kind: WhatIf, passport: Vi
     blurredContext.filter = `blur(${Math.round(Math.max(width, height) / 40)}px)`
     blurredContext.drawImage(canvas, 0, 0)
     soft = blurredContext.getImageData(0, 0, width, height).data
+    sparkles = findSparkles(lab, soft, width, height)
   }
 
   return toCanvas(width, height, (out) => {
@@ -487,7 +651,7 @@ export function renderWhatIf(image: HTMLImageElement, kind: WhatIf, passport: Vi
         const chroma = Math.hypot(a, b)
         const near = accents.length ? Math.min(...accents.map((t) => Math.hypot(l - t[0], a - t[1], b - t[2]))) : Infinity
         // Accents and other small bright, colourful points fade into what surrounds them.
-        const amount = Math.max(near < 30 ? 1 - near / 30 : 0, chroma > 25 && l > bright ? Math.min(1, (chroma - 25) / 20) : 0)
+        const amount = sparkles?.[i] ? 1 : Math.max(near < 30 ? 1 - near / 30 : 0, chroma > 25 && l > bright ? Math.min(1, (chroma - 25) / 20) : 0)
         if (amount > 0) {
           const [sl, sa, sb] = toLab(soft[i * 4], soft[i * 4 + 1], soft[i * 4 + 2])
           const keep = 1 - Math.min(1, amount * 1.5)
