@@ -128,7 +128,25 @@ export function ExtraSections({ source, extras }: { source: string; extras: Visu
 }
 
 /** The sample's colours and tones put on the painter's own photo or sketch, with its scheme and recipes. */
-export function TransferSection({ image, passport, colors, onAddPaints }: { image: HTMLImageElement; passport: VisualPassport; colors: PaletteColor[]; onAddPaints: () => void }) {
+// The painter's own picture for each sample is kept on this device, so it is there after a reload.
+const OWN_DB = 'outfeeder-own-pictures'
+function ownStore<T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => IDBRequest<T>) {
+  return new Promise<T>((resolve, reject) => {
+    const request = indexedDB.open(OWN_DB, 1)
+    request.onupgradeneeded = () => request.result.createObjectStore('pictures')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const db = request.result
+      const done = act(db.transaction('pictures', mode).objectStore('pictures'))
+      done.onsuccess = () => { resolve(done.result); db.close() }
+      done.onerror = () => { reject(done.error); db.close() }
+    }
+  })
+}
+const readOwn = (key: string) => ownStore<Blob | undefined>('readonly', (store) => store.get(key) as IDBRequest<Blob | undefined>)
+const saveOwn = (key: string, file: Blob) => ownStore('readwrite', (store) => store.put(file, key))
+
+export function TransferSection({ pictureKey, image, passport, colors, onAddPaints }: { pictureKey: string; image: HTMLImageElement; passport: VisualPassport; colors: PaletteColor[]; onAddPaints: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [result, setResult] = useState<{ url: string; scheme: SchemeMap; bySilhouette: boolean } | null>(null)
   const [working, setWorking] = useState(false)
@@ -136,10 +154,23 @@ export function TransferSection({ image, passport, colors, onAddPaints }: { imag
   const [picked, setPicked] = useState<number | null>(null)
   const highlight = useMemo(() => (result && picked !== null ? schemeHighlight(result.scheme, picked) : null), [result, picked])
 
+  // The picture opened for this sample before comes back.
+  useEffect(() => {
+    let active = true
+    readOwn(pictureKey).then((file) => { if (active && file) show(file) }).catch((cause) => console.error('Could not read your saved picture', cause))
+    return () => { active = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pictureKey])
+
   function open(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
+    void saveOwn(pictureKey, file).catch((cause) => console.error('Could not keep your picture', cause))
+    show(file)
+  }
+
+  function show(file: Blob) {
     setFailed(false)
     setWorking(true)
     setPicked(null)

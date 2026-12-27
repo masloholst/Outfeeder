@@ -402,7 +402,36 @@ export function analyzeExtras(image: HTMLImageElement): VisualExtras {
 
 // --- what if -----------------------------------------------------------------
 
-export type WhatIf = 'no-accents' | 'cold' | 'flat' | 'no-light-spot' | 'clean'
+/** The picture drawn small, already flipped, cropped, padded or softened when the change needs it. */
+function readChanged(image: HTMLImageElement, kind: WhatIf, maxSide: number) {
+  const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight))
+  const width = Math.max(1, Math.round(image.naturalWidth * scale)), height = Math.max(1, Math.round(image.naturalHeight * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const context = canvas.getContext('2d', { willReadFrequently: true })!
+  if (kind === 'mirror') { context.translate(width, 0); context.scale(-1, 1) }
+  if (kind === 'soft') context.filter = `blur(${Math.max(1.5, Math.max(width, height) / 160)}px)`
+  if (kind === 'tighter') {
+    const w = image.naturalWidth * 0.72, h = image.naturalHeight * 0.72
+    context.drawImage(image, (image.naturalWidth - w) / 2, (image.naturalHeight - h) / 2, w, h, 0, 0, width, height)
+  } else if (kind === 'wider') {
+    // The edge colours carried outwards, with the picture smaller in the middle.
+    context.filter = `blur(${Math.round(Math.max(width, height) / 25)}px)`
+    context.drawImage(image, -width * 0.1, -height * 0.1, width * 1.2, height * 1.2)
+    context.filter = 'none'
+    context.drawImage(image, width * 0.17, height * 0.17, width * 0.66, height * 0.66)
+  } else context.drawImage(image, 0, 0, width, height)
+  const data = context.getImageData(0, 0, width, height).data
+  const lab = new Float32Array(width * height * 3)
+  for (let i = 0; i < width * height; i++) {
+    const [l, a, b] = toLab(data[i * 4], data[i * 4 + 1], data[i * 4 + 2])
+    lab[i * 3] = l; lab[i * 3 + 1] = a; lab[i * 3 + 2] = b
+  }
+  return { data, width, height, lab }
+}
+
+export type WhatIf = 'no-accents' | 'cold' | 'warmer' | 'flat' | 'strong' | 'no-light-spot' | 'lighter' | 'darker' | 'clean' | 'vivid' | 'no-colour' | 'soft' | 'mirror' | 'tighter' | 'wider'
 
 export const WHAT_IFS: { key: WhatIf; label: string; note: string }[] = [
   { key: 'no-accents', label: 'No accents', note: 'The small bright colours are taken away' },
@@ -410,11 +439,21 @@ export const WHAT_IFS: { key: WhatIf; label: string; note: string }[] = [
   { key: 'flat', label: 'Low contrast', note: 'Lights and darks are brought close' },
   { key: 'no-light-spot', label: 'No light spot', note: 'The lightest parts are darkened to the middle' },
   { key: 'clean', label: 'Digital', note: 'Pure black and white, brighter colours' },
+  { key: 'warmer', label: 'Warmer', note: 'Everything pushed towards yellow and orange' },
+  { key: 'strong', label: 'High contrast', note: 'Lights lighter and darks darker' },
+  { key: 'lighter', label: 'Lighter', note: 'The whole picture in light tones' },
+  { key: 'darker', label: 'Darker', note: 'The whole picture in dark tones' },
+  { key: 'vivid', label: 'Vivid', note: 'Colours twice as strong' },
+  { key: 'no-colour', label: 'No colour', note: 'Only light and dark are left' },
+  { key: 'soft', label: 'Soft focus', note: 'Details and sharp edges are softened' },
+  { key: 'mirror', label: 'Mirrored', note: 'Left and right swapped: does it still lead the eye the same way?' },
+  { key: 'tighter', label: 'Tighter crop', note: 'Less space around the figures' },
+  { key: 'wider', label: 'More space', note: 'More empty space around the picture' },
 ]
 
 /** The picture changed in one way, to see what that part does for it. */
 export function renderWhatIf(image: HTMLImageElement, kind: WhatIf, passport: VisualPassport, maxSide = 900) {
-  const { data, width, height, lab } = readLab(image, maxSide)
+  const { data, width, height, lab } = readChanged(image, kind, maxSide)
   const count = width * height
   const sorted = Float32Array.from({ length: count }, (_, i) => lab[i * 3]).sort()
   const at = (share: number) => sorted[Math.min(count - 1, Math.floor(share * count))]
@@ -460,6 +499,18 @@ export function renderWhatIf(image: HTMLImageElement, kind: WhatIf, passport: Vi
         l = meanL + (l - meanL) * 0.4
       } else if (kind === 'no-light-spot') {
         if (l > middle) l = middle + (l - middle) * 0.25
+      } else if (kind === 'warmer') {
+        a += 6; b += 18
+      } else if (kind === 'strong') {
+        l = Math.min(100, Math.max(0, middle + (l - middle) * 1.7))
+      } else if (kind === 'lighter') {
+        l = 45 + l * 0.55
+      } else if (kind === 'darker') {
+        l = l * 0.5
+      } else if (kind === 'vivid') {
+        a *= 2; b *= 2
+      } else if (kind === 'no-colour') {
+        a = 0; b = 0
       } else if (kind === 'clean') {
         l = Math.min(100, Math.max(0, (l - low) / ((high - low) || 1) * 100))
         // Film keeps a colour in its blacks and whites; digital makes them neutral.
@@ -535,8 +586,34 @@ function maskAt(mask: Float32Array, width: number, height: number, x: number, y:
   return (mask[y0 * width + x0] * (1 - tx) + mask[y0 * width + x1] * tx) * (1 - ty) + (mask[y1 * width + x0] * (1 - tx) + mask[y1 * width + x1] * tx) * ty
 }
 
-function softMask(picture: LabPicture) {
+/**
+ * The figures of the painter's picture, found the way they stand out in the sample: when the sample's
+ * figures are lighter than their background, like white kittens at night, every part that is clearly
+ * lighter than its surroundings counts as a figure too, like geese beside the main figure.
+ */
+function figureMask(picture: LabPicture, lighter: boolean | null) {
   const { mask } = findShapeMask(picture)
+  if (lighter === null) return mask
+  const { lab, width, height } = picture
+  const count = width * height
+  const light = Float32Array.from({ length: count }, (_, i) => lab[i * 3])
+  const around = blurField(light, width, height, Math.max(width, height) / 10)
+  const sorted = Float32Array.from(light).sort()
+  const line = sorted[Math.floor(count * (lighter ? 0.6 : 0.4))]
+  const raw = new Float32Array(count)
+  for (let i = 0; i < count; i++) {
+    const stands = lighter ? light[i] - around[i] > 6 && light[i] > line : around[i] - light[i] > 6 && light[i] < line
+    raw[i] = stands || mask[i] ? 1 : 0
+  }
+  // Smoothed and cut at half, so the figures come out whole, without specks.
+  const smooth = blurField(raw, width, height, 1.5)
+  const out = new Uint8Array(count)
+  for (let i = 0; i < count; i++) out[i] = smooth[i] > 0.5 ? 1 : 0
+  return out
+}
+
+function softMask(picture: LabPicture, lighter: boolean | null = null) {
+  const mask = figureMask(picture, lighter)
   const share = mask.reduce((sum, v) => sum + v, 0) / mask.length
   return { soft: blurField(Float32Array.from(mask), picture.width, picture.height, 1.2), share }
 }
@@ -553,7 +630,11 @@ export function transferLook(target: HTMLImageElement, sample: HTMLImageElement,
   const sampleSmall = readLab(sample, SIDE)
   const targetSmall = readLab(target, SIDE)
   const sampleMask = softMask(sampleSmall)
-  const targetMask = softMask(targetSmall)
+  // Are the sample's figures lighter or darker than its background?
+  let shapeL = 0, backL = 0, shapeW = 0, backW = 0
+  sampleMask.soft.forEach((w, i) => { shapeL += sampleSmall.lab[i * 3] * w; shapeW += w; backL += sampleSmall.lab[i * 3] * (1 - w); backW += 1 - w })
+  const gap = shapeW && backW ? shapeL / shapeW - backL / backW : 0
+  const targetMask = softMask(targetSmall, Math.abs(gap) > 10 ? gap > 0 : null)
   const usable = (share: number) => share > 0.02 && share < 0.6
   const bySilhouette = usable(sampleMask.share) && usable(targetMask.share)
 

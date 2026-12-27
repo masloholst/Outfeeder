@@ -33,7 +33,9 @@ const TONES: { value: number | null; label: string }[] = [
 ]
 const GOLDEN = 0.382
 
-const OPEN_PARAM = 'picture'
+const OPEN_KEY = 'outfeeder:open-visual'
+const PANEL_KEY = 'outfeeder:open-visual-panel'
+const SCROLL_KEY = 'outfeeder:open-visual-scroll'
 
 const percent = (value: number) => `${Math.round(value * 100)}%`
 
@@ -52,22 +54,23 @@ export default function VisualView() {
       if (!active) return
       setVisuals(list)
       // The picture that was open before the page was reloaded opens again.
-      const id = new URLSearchParams(window.location.search).get(OPEN_PARAM)
+      const id = sessionStorage.getItem(OPEN_KEY)
       const visual = id ? list.find((entry) => entry.id === id) : undefined
       if (visual) setOpen((current) => current ?? { id: visual.id, url: openShown(visual), visual })
     })
     return () => { active = false }
   }, [])
 
-  // The open picture is kept in the address, so a reload keeps it open.
+  // The open picture is remembered for this tab, so a reload keeps it open. It is forgotten only
+  // when the picture is closed, not while the pictures are still loading after a reload.
   const openId = open?.visual?.id ?? null
   useEffect(() => {
-    if (!visuals) return
-    const url = new URL(window.location.href)
-    if (openId) url.searchParams.set(OPEN_PARAM, openId)
-    else url.searchParams.delete(OPEN_PARAM)
-    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url)
-  }, [openId, visuals])
+    if (openId) sessionStorage.setItem(OPEN_KEY, openId)
+  }, [openId])
+  function close() {
+    sessionStorage.removeItem(OPEN_KEY)
+    setOpen(null)
+  }
 
   function openFile(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
@@ -93,7 +96,7 @@ export default function VisualView() {
     try {
       await deleteVisual(visual)
       setVisuals((current) => (current ?? []).filter((entry) => entry.id !== visual.id))
-      setOpen(null)
+      close()
     } catch (cause) {
       console.error('Could not delete the picture from Visual', cause)
       setError(getErrorMessage(cause, 'Couldn’t delete the picture. Please try again.'))
@@ -114,8 +117,9 @@ export default function VisualView() {
           {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
           <VisualBreakdown
             key={open.id}
+            pictureKey={open.visual?.id ?? open.id}
             url={open.url}
-            onBack={() => setOpen(null)}
+            onBack={close}
             onDelete={open.visual ? () => void remove(open.visual!) : undefined}
           />
         </>
@@ -181,13 +185,13 @@ function Thumbnail({ path }: { path: string }) {
   return url ? <img src={url} alt="" draggable={false} className="h-full w-full object-cover" /> : null
 }
 
-function VisualBreakdown({ url, onBack, onDelete }: { url: Promise<string>; onBack: () => void; onDelete?: () => void }) {
+function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: string; url: Promise<string>; onBack: () => void; onDelete?: () => void }) {
   const [confirming, setConfirming] = useState(false)
   const [source, setSource] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   const [image, setImage] = useState<HTMLImageElement | null>(null)
   const [passport, setPassport] = useState<VisualPassport | null>(null)
-  const [panel, setPanel] = useState<Panel>('passport')
+  const [panel, setPanel] = useState<Panel>(() => (sessionStorage.getItem(PANEL_KEY) === 'paints' ? 'paints' : 'passport'))
   // Grids drawn over the picture, switched on and off from Passport.
   const [grids, setGrids] = useState<Set<Grid>>(new Set())
   // The picture in tones instead of colour: off, Grey (null) or 2–5 tones. Switched from Passport.
@@ -212,6 +216,20 @@ function VisualBreakdown({ url, onBack, onDelete }: { url: Promise<string>; onBa
   )
   const highlight = useMemo(() => (scheme && picked !== null ? schemeHighlight(scheme, picked) : null), [scheme, picked])
   const pickable = passport !== null && panel === 'passport'
+
+  // The tab and the place on the page come back after a reload, once the breakdown is drawn again.
+  useEffect(() => { sessionStorage.setItem(PANEL_KEY, panel) }, [panel])
+  useEffect(() => {
+    const save = () => sessionStorage.setItem(SCROLL_KEY, String(Math.round(window.scrollY)))
+    window.addEventListener('pagehide', save)
+    return () => { window.removeEventListener('pagehide', save); sessionStorage.removeItem(SCROLL_KEY); sessionStorage.removeItem(PANEL_KEY) }
+  }, [])
+  useEffect(() => {
+    if (!extras) return
+    const saved = Number(sessionStorage.getItem(SCROLL_KEY))
+    if (saved > 0) window.requestAnimationFrame(() => window.scrollTo(0, saved))
+    sessionStorage.removeItem(SCROLL_KEY)
+  }, [extras])
 
   function pick(event: React.MouseEvent<HTMLImageElement>) {
     if (!scheme || !pickable) return
@@ -364,7 +382,7 @@ function VisualBreakdown({ url, onBack, onDelete }: { url: Promise<string>; onBa
               </button>
             ))}
           </div>
-          {panel === 'passport' && (passport ? <PassportTable passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} whatIf={whatIf} onWhatIf={(kind) => { setTones(undefined); setWhatIf((current) => (current === kind ? null : kind)) }} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
+          {panel === 'passport' && (passport ? <PassportTable pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} whatIf={whatIf} onWhatIf={(kind) => { setTones(undefined); setWhatIf((current) => (current === kind ? null : kind)) }} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
           {panel === 'paints' && <MixPanel />}
         </div>
       </div>
@@ -717,7 +735,7 @@ function GridPreviews({ source, passport, active, onOpen }: { source: string; pa
   )
 }
 
-function PassportTable({ passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, whatIf, onWhatIf }: { extras: VisualExtras | null; whatIf: WhatIf | null; onWhatIf: (kind: WhatIf) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
+function PassportTable({ pictureKey, passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, whatIf, onWhatIf }: { pictureKey: string; extras: VisualExtras | null; whatIf: WhatIf | null; onWhatIf: (kind: WhatIf) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
   const [copied, setCopied] = useState<string | null>(null)
   const [recipesOpen, setRecipesOpen] = useState(false)
   const { palette, accents, temperature, symmetry, lines, rhythm } = passport
@@ -873,7 +891,7 @@ function PassportTable({ passport, source, image, scheme, highlight, grids, tone
         </div>
       </section>
 
-      <TransferSection image={image} passport={passport} colors={[...palette, ...accents]} onAddPaints={onAddPaints} />
+      <TransferSection pictureKey={pictureKey} image={image} passport={passport} colors={[...palette, ...accents]} onAddPaints={onAddPaints} />
     </div>
   )
 }
