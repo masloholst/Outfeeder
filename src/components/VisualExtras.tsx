@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { DndContext, MouseSensor, TouchSensor, useDraggable, useDroppable, useSensor, useSensors } from '@dnd-kit/core'
+import type { DragEndEvent } from '@dnd-kit/core'
+import { CSS } from '@dnd-kit/utilities'
 import { ImagePlus, Sparkles } from 'lucide-react'
 import { analyzePicture, buildScheme, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
 import type { PaletteColor, SchemeMap, VisualPassport } from '../lib/visualAnalysis'
@@ -21,27 +24,112 @@ function Card({ title, value, note, children }: { title: string; value: string; 
   )
 }
 
-/** The picture changed in one way each, small; a tap shows it large instead of the picture. */
-export function WhatIfPreviews({ image, passport, active, onOpen }: { image: HTMLImageElement; passport: VisualPassport; active: WhatIf | null; onOpen: (kind: WhatIf) => void }) {
+type Verdict = 'fine' | 'worse'
+type Zone = 'list' | Verdict
+const sortKey = (pictureKey: string) => `outfeeder:whatif-sort:${pictureKey}`
+
+function readSort(pictureKey: string): Partial<Record<WhatIf, Verdict>> {
+  try {
+    const value = JSON.parse(localStorage.getItem(sortKey(pictureKey)) ?? '{}')
+    return value && typeof value === 'object' ? value : {}
+  } catch {
+    return {}
+  }
+}
+
+function WhatIfTile({ id, label, url, active, onOpen }: { id: WhatIf; label: string; url: string; active: boolean; onOpen: () => void }) {
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id })
+  return (
+    <button
+      ref={setNodeRef}
+      {...attributes}
+      {...listeners}
+      type="button"
+      aria-pressed={active}
+      onClick={onOpen}
+      title={`Show the picture: ${label.toLowerCase()}`}
+      style={{ transform: CSS.Translate.toString(transform), zIndex: isDragging ? 30 : undefined }}
+      className={`flex touch-manipulation flex-col items-center gap-1 rounded-md p-0.5 ${isDragging ? 'opacity-80 shadow-lg' : ''} ${active ? 'bg-emerald-50 ring-2 ring-emerald-700' : 'hover:bg-neutral-100'}`}
+    >
+      <img src={url} alt="" className="pointer-events-none block w-full rounded" draggable={false} />
+      <span className="text-center text-[11px] leading-tight text-neutral-600">{label}</span>
+    </button>
+  )
+}
+
+function DropZone({ id, title, empty, tone, children }: { id: Zone; title?: string; empty?: string; tone?: 'fine' | 'worse'; children: React.ReactNode[] }) {
+  const { setNodeRef, isOver } = useDroppable({ id })
+  const colours = tone === 'fine' ? 'border-emerald-300 bg-emerald-50/60' : tone === 'worse' ? 'border-rose-300 bg-rose-50/60' : 'border-transparent'
+  return (
+    <div ref={setNodeRef} className={`rounded-lg border-2 ${tone ? 'border-dashed p-2' : ''} ${colours} ${isOver ? 'ring-2 ring-neutral-400' : ''}`}>
+      {title && <p className="mb-1 text-sm font-semibold">{title}</p>}
+      {children.length ? <div className="grid grid-cols-3 gap-1.5 min-[400px]:grid-cols-5">{children}</div> : <p className="py-3 text-center text-xs text-neutral-500">{empty}</p>}
+    </div>
+  )
+}
+
+/**
+ * The picture changed in one way each, small; a tap shows it large instead of the picture.
+ * Each can be put into "Looks fine" or "Looks worse", with the buttons or by dragging.
+ */
+export function WhatIfPreviews({ pictureKey, image, passport, active, onOpen }: { pictureKey: string; image: HTMLImageElement; passport: VisualPassport; active: WhatIf | null; onOpen: (kind: WhatIf) => void }) {
   const choices = WHAT_IFS.filter(({ key }) => key !== 'no-accents' || passport.accents.length > 0)
   const previews = useMemo(
     () => choices.map((choice) => ({ ...choice, url: renderWhatIf(image, choice.key, passport, 220).toDataURL('image/jpeg', 0.8) })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [image, passport],
   )
+  const [sort, setSort] = useState(() => readSort(pictureKey))
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+  )
+
+  function place(kind: WhatIf, zone: Zone) {
+    setSort((current) => {
+      const next = { ...current }
+      if (zone === 'list') delete next[kind]
+      else next[kind] = zone
+      localStorage.setItem(sortKey(pictureKey), JSON.stringify(next))
+      return next
+    })
+  }
+
+  function dropped(event: DragEndEvent) {
+    if (event.over) place(event.active.id as WhatIf, event.over.id as Zone)
+  }
+
+  const tiles = (zone: Zone) => previews
+    .filter(({ key }) => (sort[key] ?? 'list') === zone)
+    .map(({ key, label, url }) => <WhatIfTile key={key} id={key} label={label} url={url} active={active === key} onOpen={() => onOpen(key)} />)
   const shown = WHAT_IFS.find(({ key }) => key === active)
+  const shownZone: Zone | null = active ? sort[active] ?? 'list' : null
+  const choice = (zone: Zone, label: string, style: string) => (
+    <button type="button" onClick={() => active && place(active, zone)} className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${style}`}>{label}</button>
+  )
+
   return (
     <div className="rounded-lg border border-neutral-200 bg-white p-3">
-      <p className="text-xs text-neutral-500">Change one thing and see what the picture loses. What you miss most is what you like in it.</p>
-      <div className="mt-2 grid grid-cols-3 gap-1.5 min-[400px]:grid-cols-5">
-        {previews.map(({ key, label, url }) => (
-          <button key={key} type="button" aria-pressed={active === key} onClick={() => onOpen(key)} title={`Show the picture: ${label.toLowerCase()}`} className={`flex flex-col items-center gap-1 rounded-md p-0.5 ${active === key ? 'bg-emerald-50 ring-2 ring-emerald-700' : 'hover:bg-neutral-100'}`}>
-            <img src={url} alt="" className="block w-full rounded" draggable={false} />
-            <span className="text-center text-[11px] leading-tight text-neutral-600">{label}</span>
-          </button>
-        ))}
-      </div>
-      {shown && <p className="mt-2 text-sm">{shown.note}. Tap again to see the picture as it is.</p>}
+      <p className="text-xs text-neutral-500">Change one thing and see what the picture loses. Tap a picture, then sort it: what makes it worse is what you like in it.</p>
+      <DndContext sensors={sensors} onDragEnd={dropped}>
+        <div className="mt-2">
+          <DropZone id="list" empty="All sorted.">{tiles('list')}</DropZone>
+        </div>
+        {shown && (
+          <div className="mt-2 rounded-lg bg-neutral-50 p-2">
+            <p className="text-sm">{shown.note}.</p>
+            <div className="mt-2 flex gap-2">
+              {shownZone !== 'fine' && choice('fine', 'Looks fine', 'bg-emerald-700 text-white hover:bg-emerald-800')}
+              {shownZone !== 'worse' && choice('worse', 'Looks worse', 'bg-rose-600 text-white hover:bg-rose-700')}
+              {shownZone !== 'list' && choice('list', 'Back to the list', 'border border-neutral-300 bg-white text-neutral-700 hover:border-neutral-400')}
+            </div>
+          </div>
+        )}
+        <div className="mt-3 grid gap-2">
+          <DropZone id="fine" title="Looks fine" tone="fine" empty="Drag here, or tap a picture and press Looks fine.">{tiles('fine')}</DropZone>
+          <DropZone id="worse" title="Looks worse" tone="worse" empty="Drag here, or tap a picture and press Looks worse.">{tiles('worse')}</DropZone>
+        </div>
+      </DndContext>
     </div>
   )
 }

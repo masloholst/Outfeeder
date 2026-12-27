@@ -787,7 +787,7 @@ function PassportTable({ pictureKey, passport, source, image, scheme, highlight,
 
       <section>
         <h2 className="mb-2 text-lg font-bold">What if</h2>
-        <WhatIfPreviews image={image} passport={passport} active={whatIf} onOpen={onWhatIf} />
+        <WhatIfPreviews pictureKey={pictureKey} image={image} passport={passport} active={whatIf} onOpen={onWhatIf} />
       </section>
 
       <section>
