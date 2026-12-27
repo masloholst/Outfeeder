@@ -290,7 +290,7 @@ function VisualBreakdown({ url, onBack, onDelete }: { url: Promise<string>; onBa
           )}
         </div>
         <div>
-          <div role="tablist" aria-label="Breakdown" className="sticky top-[var(--tabs-top)] z-10 mb-4 grid grid-cols-2 rounded-lg bg-neutral-200 p-1 shadow-[0_6px_10px_-6px_rgba(0,0,0,0.25)] [--tabs-top:114px] sm:[--tabs-top:104px]">
+          <div role="tablist" aria-label="Breakdown" className="sticky top-12 z-10 mb-4 grid grid-cols-2 rounded-lg bg-neutral-200 p-1 shadow-[0_0_0_6px_#f7f7f5,0_6px_12px_-4px_rgba(0,0,0,0.3)] sm:top-[60px]">
             {(['passport', 'paints'] as Panel[]).map((key) => (
               <button
                 key={key}
