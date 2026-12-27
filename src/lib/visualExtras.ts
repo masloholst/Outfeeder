@@ -3,7 +3,7 @@
 // All of it is plain measuring in the browser, without AI.
 
 import { drawSmall, toHex, toLab } from './visualAnalysis'
-import type { PaletteColor, VisualPassport } from './visualAnalysis'
+import type { VisualPassport } from './visualAnalysis'
 
 const SIDE = 200
 
@@ -474,58 +474,111 @@ export function renderWhatIf(image: HTMLImageElement, kind: WhatIf, passport: Vi
 
 // --- the look of one picture on another --------------------------------------
 
-/**
- * Puts the colours and tones of a sample on another picture: its lightness is matched to the
- * sample's, its colours are drawn from the sample's palette at each lightness, and its most
- * colourful points take the sample's accents.
- */
-export function transferLook(target: HTMLImageElement, passport: VisualPassport, maxSide = 1000) {
-  const { width, height, lab } = readLab(target, maxSide)
-  const count = width * height
+/** How one part of a picture looks: its share at each lightness, and its colour at each lightness. */
+interface PartLook {
+  cdf: Float64Array
+  colour: Float32Array
+  size: number
+}
 
-  // Lightness: the same share of the picture at each step as in the sample.
-  const bins = 256
-  const targetHistogram = new Float64Array(bins)
-  for (let i = 0; i < count; i++) targetHistogram[Math.min(bins - 1, Math.floor(lab[i * 3] / 100 * bins))]++
-  const targetCdf = new Float64Array(bins)
-  let running = 0
-  for (let n = 0; n < bins; n++) { running += targetHistogram[n] / count; targetCdf[n] = running }
-  const sourceCdf: number[] = []
-  running = 0
-  const total = passport.histogram.reduce((sum, v) => sum + v, 0) || 1
-  for (const share of passport.histogram) { running += share / total; sourceCdf.push(running) }
-  const sourceLightness = (p: number) => {
-    let n = 0
-    while (n < sourceCdf.length - 1 && sourceCdf[n] < p) n++
-    const before = n ? sourceCdf[n - 1] : 0
-    const part = sourceCdf[n] > before ? (p - before) / (sourceCdf[n] - before) : 0.5
-    return (n + Math.min(1, Math.max(0, part))) / sourceCdf.length * 100
+const BINS = 64
+
+function lookOf(lab: Float32Array, weights: Float32Array): PartLook {
+  const histogram = new Float64Array(BINS)
+  const sums = new Float64Array(101 * 3)
+  let size = 0
+  for (let i = 0; i < weights.length; i++) {
+    const w = weights[i]
+    if (w <= 0) continue
+    const l = Math.min(100, Math.max(0, lab[i * 3]))
+    histogram[Math.min(BINS - 1, Math.floor(l / 100 * BINS))] += w
+    const step = Math.round(l)
+    sums[step * 3] += lab[i * 3 + 1] * w; sums[step * 3 + 1] += lab[i * 3 + 2] * w; sums[step * 3 + 2] += w
+    size += w
   }
-  const lightMap = new Float32Array(bins)
-  for (let n = 0; n < bins; n++) lightMap[n] = sourceLightness(targetCdf[n] - targetHistogram[n] / count / 2)
-
-  // Colour at each lightness: the sample's palette colours near that lightness, weighted by their share.
-  const palette = passport.palette.map((color: PaletteColor) => ({ lab: hexToLab(color.hex), share: color.share }))
-  const colourAt = new Float32Array(101 * 2)
+  const cdf = new Float64Array(BINS)
+  let running = 0
+  for (let n = 0; n < BINS; n++) { running += histogram[n] / (size || 1); cdf[n] = running }
+  // Colour at each lightness, smoothed over neighbouring lightness so gaps are filled.
+  const colour = new Float32Array(101 * 2)
   for (let l = 0; l <= 100; l++) {
     let a = 0, b = 0, weight = 0
-    for (const { lab: c, share } of palette) {
-      const w = Math.sqrt(share) * Math.exp(-((l - c[0]) ** 2) / (2 * 12 ** 2))
-      a += c[1] * w; b += c[2] * w; weight += w
+    for (let m = Math.max(0, l - 30); m <= Math.min(100, l + 30); m++) {
+      const w = sums[m * 3 + 2] * Math.exp(-((l - m) ** 2) / (2 * 6 ** 2))
+      a += sums[m * 3] * Math.exp(-((l - m) ** 2) / (2 * 6 ** 2)); b += sums[m * 3 + 1] * Math.exp(-((l - m) ** 2) / (2 * 6 ** 2)); weight += w
     }
-    colourAt[l * 2] = weight ? a / weight : 0
-    colourAt[l * 2 + 1] = weight ? b / weight : 0
+    colour[l * 2] = weight ? a / weight : 0
+    colour[l * 2 + 1] = weight ? b / weight : 0
   }
+  return { cdf, colour, size }
+}
+
+/** For each lightness step of one picture part, the lightness with the same rank in the other. */
+function matchLightness(from: PartLook, to: PartLook) {
+  const map = new Float32Array(BINS)
+  for (let n = 0; n < BINS; n++) {
+    const p = (n ? from.cdf[n - 1] : 0) / 2 + from.cdf[n] / 2
+    let m = 0
+    while (m < BINS - 1 && to.cdf[m] < p) m++
+    const before = m ? to.cdf[m - 1] : 0
+    const part = to.cdf[m] > before ? (p - before) / (to.cdf[m] - before) : 0.5
+    map[n] = (m + Math.min(1, Math.max(0, part))) / BINS * 100
+  }
+  return map
+}
+
+/** A mask made for a small copy, read at a point of a larger picture, smoothly. */
+function maskAt(mask: Float32Array, width: number, height: number, x: number, y: number) {
+  const fx = Math.min(width - 1, Math.max(0, x * width - 0.5)), fy = Math.min(height - 1, Math.max(0, y * height - 0.5))
+  const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(width - 1, x0 + 1), y1 = Math.min(height - 1, y0 + 1)
+  const tx = fx - x0, ty = fy - y0
+  return (mask[y0 * width + x0] * (1 - tx) + mask[y0 * width + x1] * tx) * (1 - ty) + (mask[y1 * width + x0] * (1 - tx) + mask[y1 * width + x1] * tx) * ty
+}
+
+function softMask(picture: LabPicture) {
+  const { mask } = findShapeMask(picture)
+  const share = mask.reduce((sum, v) => sum + v, 0) / mask.length
+  return { soft: blurField(Float32Array.from(mask), picture.width, picture.height, 1.2), share }
+}
+
+/**
+ * Puts the look of a sample on another picture. When both have a clear main shape, the shape takes
+ * the tones and colours of the sample's shape and the background those of its background, like
+ * light kittens on a dark night. Otherwise the picture as a whole takes the sample's look.
+ * Its most colourful points take the sample's accents.
+ */
+export function transferLook(target: HTMLImageElement, sample: HTMLImageElement, passport: VisualPassport, maxSide = 1000) {
+  const { width, height, lab } = readLab(target, maxSide)
+  const count = width * height
+  const sampleSmall = readLab(sample, SIDE)
+  const targetSmall = readLab(target, SIDE)
+  const sampleMask = softMask(sampleSmall)
+  const targetMask = softMask(targetSmall)
+  const usable = (share: number) => share > 0.02 && share < 0.6
+  const bySilhouette = usable(sampleMask.share) && usable(targetMask.share)
+
+  // How the sample looks: as a whole, or its shape and its background apart.
+  const ones = new Float32Array(sampleSmall.width * sampleSmall.height).fill(1)
+  const sampleWhole = lookOf(sampleSmall.lab, ones)
+  const sampleShape = lookOf(sampleSmall.lab, sampleMask.soft)
+  const sampleBack = lookOf(sampleSmall.lab, sampleMask.soft.map((v) => 1 - v))
+
+  // The target's own lightness, at full size, as a whole and in its two parts.
+  const shapeHere = new Float32Array(count)
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) shapeHere[y * width + x] = bySilhouette ? maskAt(targetMask.soft, targetSmall.width, targetSmall.height, (x + 0.5) / width, (y + 0.5) / height) : 0
+  const wholeMap = matchLightness(lookOf(lab, new Float32Array(count).fill(1)), sampleWhole)
+  const shapeMap = bySilhouette ? matchLightness(lookOf(lab, shapeHere), sampleShape) : wholeMap
+  const backMap = bySilhouette ? matchLightness(lookOf(lab, shapeHere.map((v) => 1 - v)), sampleBack) : wholeMap
 
   let targetChroma = 0
   for (let i = 0; i < count; i++) targetChroma += Math.hypot(lab[i * 3 + 1], lab[i * 3 + 2])
   targetChroma /= count
   // A little of the picture's own colour stays, scaled to the sample's saturation, so things stay apart.
-  const own = Math.min(0.6, 0.35 * passport.saturation.value / Math.max(1, targetChroma))
+  const own = Math.min(0.5, 0.3 * passport.saturation.value / Math.max(1, targetChroma))
 
   // The most colourful points take the accents, about as much of the picture as in the sample.
-  const accents = passport.accents.map((color) => ({ lab: hexToLab(color.hex), share: color.share }))
-  const accentShare = Math.min(0.03, accents.reduce((sum, color) => sum + color.share, 0))
+  const accents = passport.accents.map((color) => hexToLab(color.hex))
+  const accentShare = Math.min(0.03, passport.accents.reduce((sum, color) => sum + color.share, 0))
   let accentLine = Infinity
   const pull = new Float32Array(count)
   if (accents.length && accentShare > 0) {
@@ -534,26 +587,31 @@ export function transferLook(target: HTMLImageElement, passport: VisualPassport,
     accentLine = Math.max(20, order[Math.floor(count * (1 - Math.max(0.002, accentShare)))])
   }
 
-  return toCanvas(width, height, (out) => {
+  const canvas = toCanvas(width, height, (out) => {
     for (let i = 0; i < count; i++) {
-      const l = lightMap[Math.min(bins - 1, Math.floor(lab[i * 3] / 100 * bins))]
+      const bin = Math.min(BINS - 1, Math.floor(Math.min(100, Math.max(0, lab[i * 3])) / 100 * BINS))
+      const inside = shapeHere[i]
+      const lShape = shapeMap[bin], lBack = backMap[bin]
+      let l = bySilhouette ? lShape * inside + lBack * (1 - inside) : wholeMap[bin]
       const step = Math.round(Math.min(100, Math.max(0, l)))
-      let a = colourAt[step * 2] + lab[i * 3 + 1] * own
-      let b = colourAt[step * 2 + 1] + lab[i * 3 + 2] * own
-      let finalL = l
+      const shapeColour = bySilhouette ? sampleShape.colour : sampleWhole.colour
+      const backColour = bySilhouette ? sampleBack.colour : sampleWhole.colour
+      let a = shapeColour[step * 2] * inside + backColour[step * 2] * (1 - inside) + lab[i * 3 + 1] * own
+      let b = shapeColour[step * 2 + 1] * inside + backColour[step * 2 + 1] * (1 - inside) + lab[i * 3 + 2] * own
       if (pull[i] >= accentLine) {
         const hue = Math.atan2(lab[i * 3 + 2], lab[i * 3 + 1])
         // The accent closest in hue to the point's own colour.
         const accent = accents.reduce((best, c) => {
-          const d = Math.abs(Math.atan2(Math.sin(Math.atan2(c.lab[2], c.lab[1]) - hue), Math.cos(Math.atan2(c.lab[2], c.lab[1]) - hue)))
+          const d = Math.abs(Math.atan2(Math.sin(Math.atan2(c[2], c[1]) - hue), Math.cos(Math.atan2(c[2], c[1]) - hue)))
           return d < best.d ? { d, c } : best
         }, { d: Infinity, c: accents[0] }).c
-        finalL = (l + accent.lab[0]) / 2; a = accent.lab[1]; b = accent.lab[2]
+        l = (l + accent[0]) / 2; a = accent[1]; b = accent[2]
       }
-      const [r, g, bl] = labToRgb(finalL, a, b)
+      const [r, g, bl] = labToRgb(l, a, b)
       out[i * 4] = r; out[i * 4 + 1] = g; out[i * 4 + 2] = bl; out[i * 4 + 3] = 255
     }
   })
+  return { canvas, bySilhouette }
 }
 
 // --- taste over many pictures ------------------------------------------------

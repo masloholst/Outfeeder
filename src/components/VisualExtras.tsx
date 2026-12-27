@@ -128,9 +128,9 @@ export function ExtraSections({ source, extras }: { source: string; extras: Visu
 }
 
 /** The sample's colours and tones put on the painter's own photo or sketch, with its scheme and recipes. */
-export function TransferSection({ passport, colors, onAddPaints }: { passport: VisualPassport; colors: PaletteColor[]; onAddPaints: () => void }) {
+export function TransferSection({ image, passport, colors, onAddPaints }: { image: HTMLImageElement; passport: VisualPassport; colors: PaletteColor[]; onAddPaints: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null)
-  const [result, setResult] = useState<{ url: string; scheme: SchemeMap } | null>(null)
+  const [result, setResult] = useState<{ url: string; scheme: SchemeMap; bySilhouette: boolean } | null>(null)
   const [working, setWorking] = useState(false)
   const [failed, setFailed] = useState(false)
   const [picked, setPicked] = useState<number | null>(null)
@@ -146,12 +146,13 @@ export function TransferSection({ passport, colors, onAddPaints }: { passport: V
     const own = new Image()
     own.onload = () => {
       window.setTimeout(() => {
-        const url = transferLook(own, passport).toDataURL('image/jpeg', 0.92)
+        const { canvas, bySilhouette } = transferLook(own, image, passport)
+        const url = canvas.toDataURL('image/jpeg', 0.92)
         URL.revokeObjectURL(own.src)
         const changed = new Image()
         changed.onload = () => {
           const scheme = buildScheme(changed, colors.map((color, n) => ({ hex: color.hex, accent: n >= passport.palette.length })))
-          setResult({ url, scheme })
+          setResult({ url, scheme, bySilhouette })
           setWorking(false)
         }
         changed.src = url
@@ -186,6 +187,13 @@ export function TransferSection({ passport, colors, onAddPaints }: { passport: V
               {highlight && <img src={highlight} alt="" className="pointer-events-none absolute inset-0 h-full w-full rounded-md" />}
             </div>
           </div>
+        )}
+        {result && (
+          <p className="mt-2 text-sm">
+            {result.bySilhouette
+              ? 'Your main shape took the colours and tones of the main shape here, and the background those of the background.'
+              : 'No clear main shape was found, so the whole picture took the colours and tones of this one.'}
+          </p>
         )}
         {result && picked !== null && colors[picked] && <div className="mt-2"><RecipeFor key={colors[picked].hex} hex={colors[picked].hex} onAddPaints={onAddPaints} /></div>}
         {result && picked === null && <p className="mt-2 text-xs text-neutral-500">Tap the scheme to see a colour and how to mix it.</p>}

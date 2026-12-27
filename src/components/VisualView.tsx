@@ -33,6 +33,8 @@ const TONES: { value: number | null; label: string }[] = [
 ]
 const GOLDEN = 0.382
 
+const OPEN_PARAM = 'picture'
+
 const percent = (value: number) => `${Math.round(value * 100)}%`
 
 /** Pictures of the project, and the breakdown of one of them for sketching. */
@@ -46,9 +48,26 @@ export default function VisualView() {
 
   useEffect(() => {
     let active = true
-    void listVisuals().then((list) => { if (active) setVisuals(list) })
+    void listVisuals().then((list) => {
+      if (!active) return
+      setVisuals(list)
+      // The picture that was open before the page was reloaded opens again.
+      const id = new URLSearchParams(window.location.search).get(OPEN_PARAM)
+      const visual = id ? list.find((entry) => entry.id === id) : undefined
+      if (visual) setOpen((current) => current ?? { id: visual.id, url: openShown(visual), visual })
+    })
     return () => { active = false }
   }, [])
+
+  // The open picture is kept in the address, so a reload keeps it open.
+  const openId = open?.visual?.id ?? null
+  useEffect(() => {
+    if (!visuals) return
+    const url = new URL(window.location.href)
+    if (openId) url.searchParams.set(OPEN_PARAM, openId)
+    else url.searchParams.delete(OPEN_PARAM)
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url)
+  }, [openId, visuals])
 
   function openFile(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
@@ -854,7 +873,7 @@ function PassportTable({ passport, source, image, scheme, highlight, grids, tone
         </div>
       </section>
 
-      <TransferSection passport={passport} colors={[...palette, ...accents]} onAddPaints={onAddPaints} />
+      <TransferSection image={image} passport={passport} colors={[...palette, ...accents]} onAddPaints={onAddPaints} />
     </div>
   )
 }
