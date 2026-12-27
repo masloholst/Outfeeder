@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Copy, FolderOpen, Sparkles, Trash2 } from 'lucide-react'
 import { WHAT_IFS, analyzeExtras, renderHidden, renderWhatIf } from '../lib/visualExtras'
 import type { HiddenPart, VisualExtras, WhatIf } from '../lib/visualExtras'
-import { ExtraSections, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
+import { ExtraSections, HideParts, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
 import { getPictureUrl, getThumbnailUrl } from '../lib/storage'
 import { analyzePicture, buildScheme, renderMono, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
 import type { SchemeMap } from '../lib/visualAnalysis'
@@ -202,11 +202,40 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
   const [extras, setExtras] = useState<VisualExtras | null>(null)
   // The picture changed in one way, to see what that part does; off when null.
   const [whatIf, setWhatIf] = useState<WhatIf | null>(null)
-  const [whatIfUrl, setWhatIfUrl] = useState<string | null>(null)
+  // The last changed picture made, with which change it shows.
+  const [whatIfShown, setWhatIfShown] = useState<{ kind: WhatIf; url: string } | null>(null)
+  const whatIfUrl = whatIf ? whatIfShown?.url ?? null : null
   // Taps hide parts of the picture, to see what it does without them.
   const [hiding, setHiding] = useState(false)
   const [hiddenParts, setHiddenParts] = useState<HiddenPart[]>([])
   const [hiddenUrl, setHiddenUrl] = useState<string | null>(null)
+  // The line being drawn round an area to hide, in parts of the picture.
+  const [stroke, setStroke] = useState<[number, number][] | null>(null)
+
+  const pointAt = (event: React.PointerEvent<HTMLElement>): [number, number] => {
+    const box = event.currentTarget.getBoundingClientRect()
+    return [Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)), Math.min(1, Math.max(0, (event.clientY - box.top) / box.height))]
+  }
+  function strokeStart(event: React.PointerEvent<HTMLElement>) {
+    if (!hiding) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    setStroke([pointAt(event)])
+  }
+  function strokeMove(event: React.PointerEvent<HTMLElement>) {
+    if (!hiding || !stroke) return
+    const point = pointAt(event)
+    const last = stroke[stroke.length - 1]
+    if (Math.hypot(point[0] - last[0], point[1] - last[1]) > 0.004) setStroke([...stroke, point])
+  }
+  function strokeEnd() {
+    if (!hiding || !stroke) return
+    const xs = stroke.map(([x]) => x), ys = stroke.map(([, y]) => y)
+    const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
+    // A short touch hides the patch under it; a line drawn round hides what it encloses.
+    const part: HiddenPart = size < 0.03 || stroke.length < 4 ? { x: stroke[0][0], y: stroke[0][1] } : { outline: stroke }
+    setHiddenParts((current) => [...current, part])
+    setStroke(null)
+  }
 
   // The colours a tap on the picture chooses from.
   const pickColors = useMemo(() => {
@@ -238,11 +267,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
   function pick(event: React.MouseEvent<HTMLImageElement>) {
     if (!scheme) return
     const box = event.currentTarget.getBoundingClientRect()
-    if (hiding) {
-      const part = { x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height }
-      setHiddenParts((current) => [...current, part])
-      return
-    }
+    if (hiding) return
     if (!pickable) return
     const index = schemeColorAt(scheme, (event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height)
     setPicked((current) => (current === index ? null : index))
@@ -298,37 +323,30 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
     })
   }
 
+  // The changed picture replaces the one shown only once it is ready, so nothing jumps meanwhile.
   useEffect(() => {
     if (!image || !passport || !whatIf) return
-    let created: string | null = null
     let active = true
     renderWhatIf(image, whatIf, passport).toBlob((blob) => {
       if (!active || !blob) return
-      created = URL.createObjectURL(blob)
-      setWhatIfUrl(created)
+      const created = URL.createObjectURL(blob)
+      setWhatIfShown((old) => { if (old) URL.revokeObjectURL(old.url); return { kind: whatIf, url: created } })
     })
-    return () => {
-      active = false
-      setWhatIfUrl(null)
-      if (created) URL.revokeObjectURL(created)
-    }
+    return () => { active = false }
   }, [image, passport, whatIf])
+
 
   useEffect(() => {
     if (!image || !scheme || hiddenParts.length === 0) return
-    let created: string | null = null
     let active = true
     renderHidden(image, scheme, hiddenParts).toBlob((blob) => {
       if (!active || !blob) return
-      created = URL.createObjectURL(blob)
-      setHiddenUrl(created)
+      const created = URL.createObjectURL(blob)
+      setHiddenUrl((old) => { if (old) URL.revokeObjectURL(old); return created })
     })
-    return () => {
-      active = false
-      setHiddenUrl(null)
-      if (created) URL.revokeObjectURL(created)
-    }
+    return () => { active = false }
   }, [image, scheme, hiddenParts])
+
 
   const shown = whatIf && whatIfUrl ? whatIfUrl : showMono && mono ? mono : source
 
@@ -369,7 +387,13 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
             const hidingShown = hiddenParts.length > 0 && hiddenUrl !== null && whatIf === null
             const compare = hidingShown || (whatIf !== null && whatIfUrl !== null)
             const one = (src: string, label?: string) => (
-              <figure className="relative m-0 min-w-0">
+              <figure
+                className={`relative m-0 min-w-0 ${hiding ? 'touch-none' : ''}`}
+                onPointerDown={strokeStart}
+                onPointerMove={strokeMove}
+                onPointerUp={strokeEnd}
+                onPointerCancel={() => setStroke(null)}
+              >
                 <img
                   src={src}
                   alt={label ? `Picture: ${label.toLowerCase()}` : 'Picture being broken down'}
@@ -381,6 +405,11 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
                 />
                 {grids.size > 0 && <GridOverlay grids={grids} />}
                 {grids.has('weight') && passport && <WeightMark passport={passport} />}
+                {hiding && stroke && stroke.length > 1 && (
+                  <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+                    <polygon points={stroke.map(([x, y]) => `${x * 100},${y * 100}`).join(' ')} fill="rgba(255,255,255,0.25)" stroke="#fff" strokeWidth={2} strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />
+                  </svg>
+                )}
                 {label && <figcaption className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-xs font-semibold text-white">{label}</figcaption>}
               </figure>
             )
@@ -395,7 +424,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
                 {compare ? (
                   <>
                     {one(showMono && mono ? mono : source!, 'Original')}
-                    {hidingShown ? one(hiddenUrl!, 'Parts hidden') : one(whatIfUrl!, WHAT_IFS.find((entry) => entry.key === whatIf)?.label)}
+                    {hidingShown ? one(hiddenUrl!, 'Parts hidden') : one(whatIfUrl!, WHAT_IFS.find((entry) => entry.key === whatIfShown?.kind)?.label)}
                   </>
                 ) : one(shown)}
               </div>
@@ -426,7 +455,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
               </button>
             ))}
           </div>
-          {panel === 'passport' && (passport ? <PassportTable pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} whatIf={whatIf} onWhatIf={(kind) => { setTones(undefined); setWhatIf((current) => (current === kind ? null : kind)) }} hiding={hiding} hiddenCount={hiddenParts.length} onHiding={() => { setWhatIf(null); setPicked(null); setHiding((value) => !value) }} onUndoHide={() => setHiddenParts((current) => current.slice(0, -1))} onShowAll={() => setHiddenParts([])} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
+          {panel === 'passport' && (passport ? <PassportTable pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} whatIf={whatIf} onWhatIf={(kind) => { setTones(undefined); setWhatIf((current) => (current === kind ? null : kind)) }} hiding={hiding} hiddenParts={hiddenParts} onLoadHidden={(parts) => { setWhatIf(null); setHiddenParts(parts) }} onHiding={() => { setWhatIf(null); setPicked(null); setHiding((value) => !value) }} onUndoHide={() => setHiddenParts((current) => current.slice(0, -1))} onShowAll={() => setHiddenParts([])} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
           {panel === 'paints' && <MixPanel />}
         </div>
       </div>
@@ -779,7 +808,7 @@ function GridPreviews({ source, passport, active, onOpen }: { source: string; pa
   )
 }
 
-function PassportTable({ pictureKey, hiding, hiddenCount, onHiding, onUndoHide, onShowAll, passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, whatIf, onWhatIf }: { pictureKey: string; hiding: boolean; hiddenCount: number; onHiding: () => void; onUndoHide: () => void; onShowAll: () => void; extras: VisualExtras | null; whatIf: WhatIf | null; onWhatIf: (kind: WhatIf) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
+function PassportTable({ pictureKey, hiding, hiddenParts, onLoadHidden, onHiding, onUndoHide, onShowAll, passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, whatIf, onWhatIf }: { pictureKey: string; hiding: boolean; hiddenParts: HiddenPart[]; onLoadHidden: (parts: HiddenPart[]) => void; onHiding: () => void; onUndoHide: () => void; onShowAll: () => void; extras: VisualExtras | null; whatIf: WhatIf | null; onWhatIf: (kind: WhatIf) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
   const [copied, setCopied] = useState<string | null>(null)
   const [recipesOpen, setRecipesOpen] = useState(false)
   const { palette, accents, temperature, symmetry, lines, rhythm } = passport
@@ -832,23 +861,7 @@ function PassportTable({ pictureKey, hiding, hiddenCount, onHiding, onUndoHide, 
       <section>
         <h2 className="mb-2 text-lg font-bold">What if</h2>
         <WhatIfPreviews pictureKey={pictureKey} image={image} passport={passport} active={whatIf} onOpen={onWhatIf} />
-        <div className="mt-2 rounded-lg border border-neutral-200 bg-white p-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="text-sm font-semibold">Hide parts</p>
-              <p className="text-xs text-neutral-500">{hiding ? 'Tap a place on the picture to hide it.' : 'Take away one part at a time and see if the picture still works.'}</p>
-            </div>
-            <button type="button" aria-pressed={hiding} onClick={onHiding} className={`shrink-0 rounded-lg px-3 py-2 text-sm font-semibold ${hiding ? 'bg-emerald-700 text-white hover:bg-emerald-800' : 'border border-neutral-300 text-neutral-800 hover:border-neutral-400'}`}>
-              {hiding ? 'Done' : 'Start'}
-            </button>
-          </div>
-          {hiddenCount > 0 && (
-            <div className="mt-2 flex gap-2">
-              <button type="button" onClick={onUndoHide} className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold text-neutral-700 hover:border-neutral-400">Undo</button>
-              <button type="button" onClick={onShowAll} className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold text-neutral-700 hover:border-neutral-400">Show all</button>
-            </div>
-          )}
-        </div>
+        {scheme && <HideParts pictureKey={pictureKey} image={image} scheme={scheme} hiding={hiding} parts={hiddenParts} onHiding={onHiding} onUndo={onUndoHide} onShowAll={onShowAll} onLoad={onLoadHidden} />}
       </section>
 
       <section>

@@ -5,8 +5,8 @@ import { CSS } from '@dnd-kit/utilities'
 import { ImagePlus, Sparkles } from 'lucide-react'
 import { analyzePicture, buildScheme, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
 import type { PaletteColor, SchemeMap, VisualPassport } from '../lib/visualAnalysis'
-import { WHAT_IFS, findTaste, renderWhatIf, transferLook } from '../lib/visualExtras'
-import type { Taste, VisualExtras, WhatIf } from '../lib/visualExtras'
+import { WHAT_IFS, findTaste, renderHidden, renderWhatIf, transferLook } from '../lib/visualExtras'
+import type { HiddenPart, Taste, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { RecipeFor } from './MixPanel'
 
 const percent = (value: number) => `${Math.round(value * 100)}%`
@@ -110,15 +110,13 @@ export function WhatIfPreviews({ pictureKey, image, passport, active, onOpen }: 
 
   return (
     <div className="rounded-lg border border-neutral-200 bg-white p-3">
-      <p className="text-xs text-neutral-500">Change one thing and see what the picture loses. Tap a picture, then sort it: what makes it worse is what you like in it.</p>
       <DndContext sensors={sensors} onDragEnd={dropped}>
-        <div className="mt-2">
+        <div>
           <DropZone id="list" empty="All sorted.">{tiles('list')}</DropZone>
         </div>
         {shown && (
           <div className="mt-2 rounded-lg bg-neutral-50 p-2">
-            <p className="text-sm">{shown.note}.</p>
-            <div className="mt-2 flex gap-2">
+            <div className="flex gap-2">
               {shownZone !== 'fine' && choice('fine', 'Looks fine', 'bg-emerald-700 text-white hover:bg-emerald-800')}
               {shownZone !== 'worse' && choice('worse', 'Looks worse', 'bg-rose-600 text-white hover:bg-rose-700')}
               {shownZone !== 'list' && choice('list', 'Back to the list', 'border border-neutral-300 bg-white text-neutral-700 hover:border-neutral-400')}
@@ -130,6 +128,80 @@ export function WhatIfPreviews({ pictureKey, image, passport, active, onOpen }: 
           <DropZone id="worse" title="Looks worse" tone="worse" empty="Drag here, or tap a picture and press Looks worse.">{tiles('worse')}</DropZone>
         </div>
       </DndContext>
+    </div>
+  )
+}
+
+const savedKey = (pictureKey: string) => `outfeeder:hidden-saved:${pictureKey}`
+
+function readSaved(pictureKey: string): HiddenPart[][] {
+  try {
+    const value = JSON.parse(localStorage.getItem(savedKey(pictureKey)) ?? '[]')
+    return Array.isArray(value) ? value : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Hiding parts of the picture: tap a patch or draw round an area. Each version can be saved, then
+ * the picture is started again; the saved versions stay to compare.
+ */
+export function HideParts({ pictureKey, image, scheme, hiding, parts, onHiding, onUndo, onShowAll, onLoad }: { pictureKey: string; image: HTMLImageElement; scheme: SchemeMap; hiding: boolean; parts: HiddenPart[]; onHiding: () => void; onUndo: () => void; onShowAll: () => void; onLoad: (parts: HiddenPart[]) => void }) {
+  const [saved, setSaved] = useState(() => readSaved(pictureKey))
+  const thumbnails = useMemo(() => saved.map((version) => renderHidden(image, scheme, version, 220).toDataURL('image/jpeg', 0.8)), [saved, image, scheme])
+  const current = JSON.stringify(parts)
+
+  function keep(next: HiddenPart[][]) {
+    setSaved(next)
+    localStorage.setItem(savedKey(pictureKey), JSON.stringify(next))
+  }
+
+  const plain = 'flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold text-neutral-700 hover:border-neutral-400'
+  return (
+    <div className="mt-2 rounded-lg border border-neutral-200 bg-white p-3">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold">Hide parts</p>
+          <p className="text-xs text-neutral-500">{hiding ? 'Draw round an area on the picture, or tap a patch.' : 'Take parts away and see if the picture still works.'}</p>
+        </div>
+        <button type="button" aria-pressed={hiding} onClick={onHiding} className={`shrink-0 rounded-lg px-3 py-2 text-sm font-semibold ${hiding ? 'bg-emerald-700 text-white hover:bg-emerald-800' : 'border border-neutral-300 text-neutral-800 hover:border-neutral-400'}`}>
+          {hiding ? 'Done' : 'Start'}
+        </button>
+      </div>
+      {parts.length > 0 && (
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          <button type="button" onClick={onUndo} className={plain}>Undo</button>
+          <button
+            type="button"
+            disabled={saved.some((version) => JSON.stringify(version) === current)}
+            onClick={() => { keep([...saved, parts]); onShowAll() }}
+            className="flex-1 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+          >
+            Save
+          </button>
+          <button type="button" onClick={onShowAll} className={plain}>Start again</button>
+        </div>
+      )}
+      {saved.length > 0 && (
+        <div className="mt-3">
+          <p className="mb-1 text-sm font-semibold">Saved versions</p>
+          <div className="grid grid-cols-3 gap-1.5 min-[400px]:grid-cols-5">
+            {thumbnails.map((url, n) => {
+              const open = JSON.stringify(saved[n]) === current
+              return (
+                <div key={n} className="relative">
+                  <button type="button" aria-pressed={open} onClick={() => onLoad(open ? [] : saved[n])} title="Show this version next to the original" className={`flex w-full flex-col items-center gap-1 rounded-md p-0.5 ${open ? 'bg-emerald-50 ring-2 ring-emerald-700' : 'hover:bg-neutral-100'}`}>
+                    <img src={url} alt="" className="block w-full rounded" draggable={false} />
+                    <span className="text-[11px] text-neutral-600">Version {n + 1}</span>
+                  </button>
+                  <button type="button" aria-label={`Delete version ${n + 1}`} onClick={() => { keep(saved.filter((_, m) => m !== n)); if (open) onShowAll() }} className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-sm leading-none text-white hover:bg-black/80">×</button>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

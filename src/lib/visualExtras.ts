@@ -452,10 +452,11 @@ function findSparkles(lab: Float32Array, soft: Uint8ClampedArray, width: number,
 }
 
 /** Parts of a scheme that are hidden: for each, the colour and one point inside it. */
-export interface HiddenPart { x: number; y: number }
+/** A part to hide: the scheme patch under a tapped point, or an area drawn round, in parts of the picture. */
+export type HiddenPart = { x: number; y: number } | { outline: [number, number][] }
 
 /** The patch of the scheme under a point: all touching points of the same colour. */
-function schemePatch(index: Uint8Array, width: number, height: number, part: HiddenPart, into: Uint8Array) {
+function schemePatch(index: Uint8Array, width: number, height: number, part: { x: number; y: number }, into: Uint8Array) {
   const start = Math.min(height - 1, Math.floor(part.y * height)) * width + Math.min(width - 1, Math.floor(part.x * width))
   const label = index[start]
   const stack = [start]
@@ -531,12 +532,22 @@ export function renderHidden(image: HTMLImageElement, scheme: { index: Uint8Arra
   const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight))
   const width = Math.max(1, Math.round(image.naturalWidth * scale)), height = Math.max(1, Math.round(image.naturalHeight * scale))
   const hidden = new Uint8Array(scheme.width * scheme.height)
-  for (const part of parts) schemePatch(scheme.index, scheme.width, scheme.height, part, hidden)
+  for (const part of parts) if ('x' in part) schemePatch(scheme.index, scheme.width, scheme.height, part, hidden)
 
   // The hole at full size, a little larger so no rim stays.
   const hole = toCanvas(scheme.width, scheme.height, (out) => {
     for (let i = 0; i < hidden.length; i++) { out[i * 4 + 3] = hidden[i] ? 255 : 0 }
   })
+  // Areas drawn round are filled in on the same hole.
+  const holeDrawing = hole.getContext('2d')!
+  holeDrawing.fillStyle = '#000'
+  for (const part of parts) {
+    if (!('outline' in part) || part.outline.length < 3) continue
+    holeDrawing.beginPath()
+    part.outline.forEach(([x, y], n) => (n ? holeDrawing.lineTo(x * scheme.width, y * scheme.height) : holeDrawing.moveTo(x * scheme.width, y * scheme.height)))
+    holeDrawing.closePath()
+    holeDrawing.fill()
+  }
   const holeBig = document.createElement('canvas')
   holeBig.width = width
   holeBig.height = height
