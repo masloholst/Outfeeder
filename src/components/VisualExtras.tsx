@@ -5,7 +5,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { ImagePlus, Sparkles } from 'lucide-react'
 import { analyzePicture, buildScheme, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
 import type { PaletteColor, SchemeMap, VisualPassport } from '../lib/visualAnalysis'
-import { QUALITY_NAMES, WHAT_IFS, findTaste, likeness, qualitiesFrom, renderHidden, renderWhatIf, sampleSilhouette, transferLook } from '../lib/visualExtras'
+import { QUALITY_NAMES, WHAT_IFS, readSort, sortKey, findTaste, likeness, qualitiesFrom, renderHidden, renderWhatIf, sampleSilhouette, transferLook } from '../lib/visualExtras'
 import type { Chosen, HiddenPart, IfChoice, Likeness, Quality, Taste, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { RecipeFor } from './MixPanel'
 
@@ -26,16 +26,6 @@ function Card({ title, value, note, children }: { title: string; value: string; 
 
 type Verdict = 'fine' | 'worse'
 type Zone = 'list' | Verdict
-const sortKey = (pictureKey: string) => `outfeeder:whatif-sort:${pictureKey}`
-
-function readSort(pictureKey: string): Partial<Record<WhatIf, Verdict>> {
-  try {
-    const value = JSON.parse(localStorage.getItem(sortKey(pictureKey)) ?? '{}')
-    return value && typeof value === 'object' ? value : {}
-  } catch {
-    return {}
-  }
-}
 
 function WhatIfTile({ id, label, url, active, onOpen }: { id: WhatIf; label: string; url: string; active: boolean; onOpen: () => void }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id })
@@ -251,11 +241,8 @@ export function ExtraSections({ source, extras, part }: { source: string; extras
   }
   if (part === 'silhouette') {
     return (
-      <section>
-        <h2 className="mb-2 text-lg font-bold">Silhouette</h2>
-          <Card title="Silhouette" value={silhouette.label} note={silhouette.note}>
-            <img src={silhouette.url} alt="The main shapes of the picture as flat dark patches" className="mx-auto mt-2 block max-h-56 max-w-full rounded border border-neutral-200" draggable={false} />
-          </Card>
+      <section className="rounded-lg border border-neutral-200 bg-white p-2 pt-8" title={silhouette.note}>
+        <img src={silhouette.url} alt="Silhouette: the main shapes of the picture as flat dark patches" className="mx-auto block max-h-56 max-w-full rounded" draggable={false} />
       </section>
     )
   }

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Copy, FolderOpen, Sparkles, Trash2 } from 'lucide-react'
-import { WHAT_IFS, analyzeExtras, readSavedVersions, renderHidden, renderWhatIf, savedVersionsKey } from '../lib/visualExtras'
+import { WHAT_IFS, analyzeExtras, inListOrder, readSavedVersions, renderHidden, renderWhatIf, savedVersionsKey } from '../lib/visualExtras'
 import type { Chosen, HiddenPart, IfChoice, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { ClosestSection, ExtraSections, HideParts, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
 import { SortableBlocks } from './SortableBlocks'
@@ -265,7 +265,8 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
   )
   const chosenViews = useMemo(() => {
     if (!image || !scheme || chosenVersions.length === 0) return []
-    const views = chosenVersions.map((key) => key === 'original'
+    // Left to right as they stand in the list: the original first, then the versions by number.
+    const views = [...chosenVersions].sort((a, b) => (a === 'original' ? -1 : a) - (b === 'original' ? -1 : b)).map((key) => key === 'original'
       ? { label: 'Original', url: source! }
       : { label: `Version ${key + 1}`, url: renderHidden(image, scheme, savedVersions[key] ?? []).toDataURL('image/jpeg', 0.9) })
     // One version alone is seen next to the original.
@@ -365,7 +366,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
 
   // What is seen side by side: two chosen, or the original next to one change.
   const ifViews = (() => {
-    const views = chosenIfs.map((entry) => entry === 'original'
+    const views = inListOrder(pictureKey, chosenIfs).map((entry) => entry === 'original'
       ? { key: 'original', label: 'Original', url: source, waiting: false }
       : { key: entry, label: WHAT_IFS.find((item) => item.key === entry)?.label ?? entry, url: ifUrls[entry] ?? source, waiting: !ifUrls[entry] })
     return views.length === 1 && chosenIfs[0] !== 'original' ? [{ key: 'original', label: 'Original', url: source, waiting: false }, ...views] : views
@@ -967,7 +968,7 @@ function PassportTable({ pictureKey, hiding, hiddenParts, savedVersions, chosenV
         </section>
     ) },
     ...(extras ? [{ key: 'eye', title: 'Focus', node: <ExtraSections source={source} extras={extras} part="eye" /> }] : []),
-    ...(extras ? [{ key: 'silhouette', title: 'Silhouette', node: <ExtraSections source={source} extras={extras} part="silhouette" /> }] : []),
+    ...(extras ? [{ key: 'silhouette', title: 'Silhouette', half: true, node: <ExtraSections source={source} extras={extras} part="silhouette" /> }] : []),
     ...(extras ? [{ key: 'edges', title: 'Edges', node: <ExtraSections source={source} extras={extras} part="edges" /> }] : []),
     { key: 'symmetry', title: 'Symmetry', node: (
         <section>

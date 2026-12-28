@@ -672,6 +672,26 @@ export const WHAT_IFS: { key: WhatIf; label: string; note: string }[] = [
   { key: 'soft-background', label: 'Soft background', note: 'The background blurred, the figures sharp' },
 ]
 
+export const sortKey = (pictureKey: string) => `outfeeder:whatif-sort:${pictureKey}`
+
+/** How the painter sorted the changed pictures: looks fine or looks worse. */
+export function readSort(pictureKey: string): Partial<Record<WhatIf, 'fine' | 'worse'>> {
+  try {
+    const value = JSON.parse(localStorage.getItem(sortKey(pictureKey)) ?? '{}')
+    return value && typeof value === 'object' ? value : {}
+  } catch {
+    return {}
+  }
+}
+
+/** Chosen pictures in the order they stand in the list: the original first, then the list, Looks fine, Looks worse. */
+export function inListOrder(pictureKey: string, chosen: IfChoice[]) {
+  const sort = readSort(pictureKey)
+  const place = (entry: IfChoice) => entry === 'original' ? -1
+    : (sort[entry] === 'fine' ? 100 : sort[entry] === 'worse' ? 200 : 0) + WHAT_IFS.findIndex((item) => item.key === entry)
+  return [...chosen].sort((a, b) => place(a) - place(b))
+}
+
 /** A changed picture, or the original, chosen to compare. */
 export type IfChoice = WhatIf | 'original'
 

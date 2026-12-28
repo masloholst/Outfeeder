@@ -2,11 +2,12 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core'
 import type { DragEndEvent } from '@dnd-kit/core'
-import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { GripVertical } from 'lucide-react'
 
-export interface Block { key: string; title: string; node: ReactNode }
+/** A half block takes half the width, so two stand side by side. */
+export interface Block { key: string; title: string; node: ReactNode; half?: boolean }
 
 const ORDER_KEY = 'outfeeder:passport-order'
 
@@ -52,8 +53,8 @@ export function SortableBlocks({ blocks }: { blocks: Block[] }) {
 
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={end}>
-      <SortableContext items={sorted.map((block) => block.key)} strategy={verticalListSortingStrategy}>
-        <div className="space-y-5">
+      <SortableContext items={sorted.map((block) => block.key)} strategy={rectSortingStrategy}>
+        <div className="grid grid-flow-row-dense grid-cols-2 gap-x-3 gap-y-5">
           {sorted.map((block) => <SortableBlock key={block.key} block={block} />)}
         </div>
       </SortableContext>
@@ -67,7 +68,7 @@ function SortableBlock({ block }: { block: Block }) {
     <div
       ref={setNodeRef}
       data-block={block.key}
-      className={`relative ${isDragging ? 'z-10 rounded-lg bg-[#faf9f7] opacity-90 shadow-lg' : ''}`}
+      className={`relative min-w-0 ${block.half ? 'col-span-1' : 'col-span-2'} ${isDragging ? 'z-10 rounded-lg bg-[#faf9f7] opacity-90 shadow-lg' : ''}`}
       style={{ transform: CSS.Translate.toString(transform), transition }}
     >
       <button
