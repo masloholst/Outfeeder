@@ -5,24 +5,12 @@ import { CSS } from '@dnd-kit/utilities'
 import { ImagePlus, Sparkles } from 'lucide-react'
 import { analyzePicture, buildScheme, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
 import type { PaletteColor, SchemeMap, VisualPassport } from '../lib/visualAnalysis'
-import { QUALITY_NAMES, WHAT_IFS, readSort, sortKey, findTaste, likeness, qualitiesFrom, renderHidden, renderWhatIf, sampleSilhouette, transferLook } from '../lib/visualExtras'
+import { WHAT_IFS, readSort, sortKey, findTaste, likeness, qualitiesFrom, renderHidden, renderWhatIf, sampleSilhouette, transferLook } from '../lib/visualExtras'
 import type { Chosen, HiddenPart, IfChoice, Likeness, Quality, Taste, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { RecipeFor } from './MixPanel'
 
 const percent = (value: number) => `${Math.round(value * 100)}%`
 
-function Card({ title, value, note, children }: { title: string; value: string; note?: string; children?: React.ReactNode }) {
-  return (
-    <div className="rounded-lg border border-neutral-200 bg-white p-3">
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="text-sm text-neutral-600">{title}</span>
-        <span className="text-right text-sm font-semibold">{value}</span>
-      </div>
-      {note && <p className="mt-0.5 text-xs text-neutral-500">{note}</p>}
-      {children}
-    </div>
-  )
-}
 
 type Verdict = 'fine' | 'worse'
 type Zone = 'list' | Verdict
@@ -58,23 +46,7 @@ function DropZone({ id, title, empty, tone, children }: { id: Zone; title?: stri
   )
 }
 
-const listOf = (qualities: Set<Quality>) => {
-  const names = [...qualities].map((q) => QUALITY_NAMES[q])
-  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] ?? ''
-}
 
-/** What the sorting says: what the picture needs, and what it can do without. */
-function Matters({ sort }: { sort: Partial<Record<WhatIf, Verdict>> }) {
-  const { matters, free } = qualitiesFrom(sort)
-  if (!matters.size && !free.size) return null
-  return (
-    <div className="mt-3 rounded-lg bg-neutral-50 p-3 text-sm">
-      {matters.size > 0 && <p><span className="font-semibold">It needs</span> {listOf(matters)}.</p>}
-      {free.size > 0 && <p className="mt-1"><span className="font-semibold">It can do without</span> {listOf(free)}.</p>}
-      <p className="mt-1 text-xs text-neutral-500">Use on my picture copies what it needs closely and keeps more of your picture elsewhere.</p>
-    </div>
-  )
-}
 
 /**
  * The picture changed in one way each, small; a tap shows it large instead of the picture.
@@ -144,7 +116,6 @@ export function WhatIfPreviews({ pictureKey, image, source, passport, chosen, on
           <DropZone id="fine" title="Looks fine" tone="fine" empty="Drag here, or tap a picture and press Looks fine.">{tiles('fine')}</DropZone>
           <DropZone id="worse" title="Looks worse" tone="worse" empty="Drag here, or tap a picture and press Looks worse.">{tiles('worse')}</DropZone>
         </div>
-        <Matters sort={sort} />
       </DndContext>
     </div>
   )
@@ -208,7 +179,7 @@ export function HideParts({ source, image, scheme, hiding, parts, saved, chosen,
 function EyePath({ source, extras }: { source: string; extras: VisualExtras }) {
   const stops = extras.eye
   return (
-    <div className="relative mx-auto mt-2 w-fit">
+    <div className="relative mx-auto w-fit">
       <img src={source} alt="" className="block max-h-56 max-w-full rounded" draggable={false} />
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
         <polyline points={stops.map((stop) => `${stop.x * 100},${stop.y * 100}`).join(' ')} fill="none" stroke="#fff" strokeWidth={0.8} strokeDasharray="2 1.5" vectorEffect="non-scaling-stroke" />
@@ -229,39 +200,25 @@ function EyePath({ source, extras }: { source: string; extras: VisualExtras }) {
 /** One of the extra blocks: where the eye goes, the silhouette, or the edges. */
 export function ExtraSections({ source, extras, part }: { source: string; extras: VisualExtras; part: 'eye' | 'silhouette' | 'edges' }) {
   const { silhouette, edges } = extras
+  const card = 'rounded-lg border border-neutral-200 bg-white p-2 pt-8'
   if (part === 'eye') {
     return (
-      <section>
-        <h2 className="mb-2 text-lg font-bold">Focus</h2>
-          <Card title="Where the eye goes" value={`${extras.eye.length} ${extras.eye.length === 1 ? 'stop' : 'stops'}`} note="First, second and third place that draws the eye">
-            <EyePath source={source} extras={extras} />
-          </Card>
+      <section className={card} title={`Where the eye goes: ${extras.eye.length} ${extras.eye.length === 1 ? 'stop' : 'stops'}`}>
+        <EyePath source={source} extras={extras} />
       </section>
     )
   }
   if (part === 'silhouette') {
     return (
-      <section className="rounded-lg border border-neutral-200 bg-white p-2 pt-8" title={silhouette.note}>
+      <section className={card} title={silhouette.note}>
         <img src={silhouette.url} alt="Silhouette: the main shapes of the picture as flat dark patches" className="mx-auto block max-h-56 max-w-full rounded" draggable={false} />
       </section>
     )
   }
   return (
-      <section>
-        <h2 className="mb-2 text-lg font-bold">Edges</h2>
-        <Card title="Edges of the main shape" value={edges.label}>
-          <img src={edges.url} alt="Hard, soft and lost edges of the main shape" className="mx-auto mt-2 block max-h-64 max-w-full rounded" draggable={false} />
-          <div className="mt-2 grid grid-cols-3 gap-2 text-sm">
-            {[['Hard', edges.hard, '#ef4444'], ['Soft', edges.soft, '#38bdf8'], ['Lost', edges.lost, '#facc15']].map(([label, share, color]) => (
-              <div key={label as string} className="flex items-center gap-1.5">
-                <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: color as string }} />
-                <span>{label as string} <span className="text-neutral-500">{percent(share as number)}</span></span>
-              </div>
-            ))}
-          </div>
-          <p className="mt-1 text-xs text-neutral-500">Lost: the shape melts into the background there.</p>
-        </Card>
-      </section>
+    <section className={card} title={`Edges: hard (red) ${percent(edges.hard)}, soft (blue) ${percent(edges.soft)}, lost (yellow) ${percent(edges.lost)}`}>
+      <img src={edges.url} alt="Hard, soft and lost edges of the main shape" className="mx-auto block max-h-56 max-w-full rounded" draggable={false} />
+    </section>
   )
 }
 

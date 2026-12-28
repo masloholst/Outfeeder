@@ -230,8 +230,9 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
   const [extras, setExtras] = useState<VisualExtras | null>(null)
   // The picture changed in one way, to see what that part does; off when null.
   // Up to two changed pictures, or the original, chosen to see side by side.
-  const [chosenIfs, setChosenIfs] = useState<IfChoice[]>([])
-  const setWhatIf = (value: null) => { if (value === null) setChosenIfs([]) }
+  // The original stays chosen until it is taken off, so a new change is seen next to it.
+  const [chosenIfs, setChosenIfs] = useState<IfChoice[]>(['original'])
+  const setWhatIf = (value: null) => { if (value === null) setChosenIfs(['original']) }
   // The last changed picture made, with which change it shows.
   // Changed pictures already made, kept while this picture is open.
   const [ifUrls, setIfUrls] = useState<Partial<Record<WhatIf, string>>>({})
@@ -420,7 +421,8 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
 
   return (
     <div onClick={letGo}>
-      <div className="mb-3 flex items-center justify-between gap-3">
+      {/* Back stays in sight while the breakdown scrolls. */}
+      <div className="sticky top-12 z-20 -mx-2 mb-3 flex items-center justify-between gap-3 bg-[#f7f7f5] px-2 py-1.5">
         <button
           type="button"
           onClick={onBack}
@@ -513,7 +515,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
           )}
         </div>
         <div>
-          <div role="tablist" aria-label="Breakdown" className="sticky top-12 z-10 mb-4 grid grid-cols-2 rounded-lg bg-neutral-200 p-1 shadow-[0_0_0_6px_#f7f7f5,0_6px_12px_-4px_rgba(0,0,0,0.3)] sm:top-[60px]">
+          <div role="tablist" aria-label="Breakdown" className="sticky top-[6.25rem] z-10 mb-4 grid grid-cols-2 rounded-lg bg-neutral-200 p-1 shadow-[0_0_0_6px_#f7f7f5,0_6px_12px_-4px_rgba(0,0,0,0.3)] sm:top-[6.75rem]">
             {(['passport', 'paints'] as Panel[]).map((key) => (
               <button
                 key={key}
@@ -527,7 +529,9 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
               </button>
             ))}
           </div>
-          {panel === 'passport' && (passport ? <PassportTable pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} chosenIfs={chosenIfs} onWhatIf={(kind) => { setTones(undefined); setChosenVersions([]); setChosenIfs((current) => (current.includes(kind) ? current.filter((entry) => entry !== kind) : [...current, kind].slice(-2))) }} hiding={hiding} hiddenParts={hiddenParts} savedVersions={savedVersions} chosenVersions={chosenVersions} onToggleVersion={toggleVersion} onSaveVersion={() => { keepVersions([...savedVersions, hiddenParts]); setHiddenParts([]) }} onDeleteVersion={(n) => { keepVersions(savedVersions.filter((_, m) => m !== n)); setChosenVersions([]) }} onHiding={() => { setWhatIf(null); setPicked(null); setHiding((value) => !value) }} onUndoHide={() => setHiddenParts((current) => current.slice(0, -1))} onShowAll={() => setHiddenParts([])} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
+          {panel === 'passport' && (passport ? <PassportTable pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} chosenIfs={chosenIfs} onWhatIf={(kind) => { setTones(undefined); setChosenVersions([]); setChosenIfs((current) => (current.includes(kind) ? current.filter((entry) => entry !== kind)
+        : kind !== 'original' && current.includes('original') ? ['original', kind]
+        : [...current, kind].slice(-2))) }} hiding={hiding} hiddenParts={hiddenParts} savedVersions={savedVersions} chosenVersions={chosenVersions} onToggleVersion={toggleVersion} onSaveVersion={() => { keepVersions([...savedVersions, hiddenParts]); setHiddenParts([]) }} onDeleteVersion={(n) => { keepVersions(savedVersions.filter((_, m) => m !== n)); setChosenVersions([]) }} onHiding={() => { setWhatIf(null); setPicked(null); setHiding((value) => !value) }} onUndoHide={() => setHiddenParts((current) => current.slice(0, -1))} onShowAll={() => setHiddenParts([])} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
           {panel === 'paints' && <MixPanel />}
         </div>
       </div>
@@ -762,13 +766,9 @@ function MirrorView({ source, value, axis }: { source: string; value: number; ax
         />
         <span className={`absolute border-dashed border-white/90 ${axis === 'left-right' ? 'inset-y-0 left-1/2 border-l-2' : 'inset-x-0 top-1/2 border-t-2'}`} />
       </div>
-      <div className="w-full max-w-40">
+      <div className="w-full max-w-40" title={`${axis === 'left-right' ? 'Left and right' : 'Top and bottom'}: ${percent(value)}`}>
         <div className="h-2 overflow-hidden rounded-full bg-neutral-200">
           <div className="h-full rounded-full bg-emerald-700" style={{ width: percent(value) }} />
-        </div>
-        <div className="mt-1 flex justify-between text-xs">
-          <span className="text-neutral-600">{axis === 'left-right' ? 'Left and right' : 'Top and bottom'}</span>
-          <span className="font-semibold">{percent(value)}</span>
         </div>
       </div>
     </div>
@@ -976,35 +976,29 @@ function PassportTable({ pictureKey, hiding, hiddenParts, savedVersions, chosenV
           </Card>
         </section>
     ) },
-    { key: 'composition', title: 'Composition', node: (
-        <section>
-          <h2 className="mb-2 text-lg font-bold">Composition</h2>
-          <div className="mb-2 rounded-lg border border-neutral-200 bg-white p-3">
-            <span className="text-sm text-neutral-600">Grids</span>
-            <GridPreviews source={source} passport={passport} active={grids} onOpen={onOpenGrid} />
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Card title="Visual weight" value={passport.weightCenter.label} note={`Empty space ${percent(passport.emptySpace)}, shaded`}>
-              <CompositionMap source={source} passport={passport} />
-            </Card>
-            <Card title="Detail" value={passport.detail.label} note="Edges of the picture">
-              <img src={passport.edgeMap} alt="" className="mx-auto mt-2 block max-h-44 max-w-full rounded" draggable={false} />
-            </Card>
-          </div>
-        </section>
+    { key: 'composition', title: 'Grids', node: (
+      <section className="rounded-lg border border-neutral-200 bg-white p-2 pt-8">
+        <GridPreviews source={source} passport={passport} active={grids} onOpen={onOpenGrid} />
+      </section>
     ) },
-    ...(extras ? [{ key: 'eye', title: 'Focus', node: <ExtraSections source={source} extras={extras} part="eye" /> }] : []),
+    { key: 'weight', title: 'Visual weight', half: true, node: (
+      <section className="rounded-lg border border-neutral-200 bg-white p-2 pt-8" title={`Visual weight: ${passport.weightCenter.label}. Empty space ${percent(passport.emptySpace)}, shaded`}>
+        <CompositionMap source={source} passport={passport} />
+      </section>
+    ) },
+    { key: 'detail', title: 'Detail', half: true, node: (
+      <section className="rounded-lg border border-neutral-200 bg-white p-2 pt-8" title={`Detail: ${passport.detail.label}`}>
+        <img src={passport.edgeMap} alt="Detail: edges of the picture" className="mx-auto block max-h-44 max-w-full rounded" draggable={false} />
+      </section>
+    ) },
+    ...(extras ? [{ key: 'eye', title: 'Focus', half: true, node: <ExtraSections source={source} extras={extras} part="eye" /> }] : []),
     ...(extras ? [{ key: 'silhouette', title: 'Silhouette', half: true, node: <ExtraSections source={source} extras={extras} part="silhouette" /> }] : []),
-    ...(extras ? [{ key: 'edges', title: 'Edges', node: <ExtraSections source={source} extras={extras} part="edges" /> }] : []),
+    ...(extras ? [{ key: 'edges', title: 'Edges', half: true, node: <ExtraSections source={source} extras={extras} part="edges" /> }] : []),
     { key: 'symmetry', title: 'Symmetry', node: (
-        <section>
-          <h2 className="mb-2 text-lg font-bold">Symmetry</h2>
-          <div className="rounded-lg border border-neutral-200 bg-white p-3">
-            <p className="mb-2 text-xs text-neutral-500">The picture with its mirror image over it: the sharper it looks, the more symmetrical.</p>
-            <div className="grid grid-cols-2 gap-3">
-              <MirrorView source={source} value={symmetry.leftRight} axis="left-right" />
-              <MirrorView source={source} value={symmetry.topBottom} axis="top-bottom" />
-            </div>
+        <section className="rounded-lg border border-neutral-200 bg-white p-2 pt-8" title="The picture with its mirror image over it: the sharper it looks, the more symmetrical">
+          <div className="grid grid-cols-2 gap-3">
+            <MirrorView source={source} value={symmetry.leftRight} axis="left-right" />
+            <MirrorView source={source} value={symmetry.topBottom} axis="top-bottom" />
           </div>
         </section>
     ) },
