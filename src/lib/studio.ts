@@ -1,24 +1,20 @@
 /**
- * Two studios in one app: Outfits (Inspo, In progress, Outfits, Items and their projects) and
- * Visual (breaking pictures down). Each keeps its own pictures, so nothing is stored twice.
- * The choice is kept on the device.
+ * Visual used to be a studio of its own, chosen in the settings. It is now part of the one app,
+ * next to Inspo and Outfits. A device that still has the old choice opens on Visual once.
  */
 export type Studio = 'outfits' | 'visual'
 
 const STUDIO_KEY = 'outfeeder:studio'
 
-// Read once when the page opens: the address changes later, and the studio must not.
-const opened: Studio = new URLSearchParams(window.location.search).get('view') === 'visual' || localStorage.getItem(STUDIO_KEY) === 'visual'
-  ? 'visual'
-  : 'outfits'
+const openedOnVisual = new URLSearchParams(window.location.search).get('view') === 'visual' || localStorage.getItem(STUDIO_KEY) === 'visual'
+localStorage.removeItem(STUDIO_KEY)
 
-export function getStudio(): Studio {
-  return opened
+/** Whether the page was opened on Visual, by the old setting or the address. */
+export function openedOnVisualStudio() {
+  return openedOnVisual
 }
 
-export function openStudio(studio: Studio) {
-  if (studio === 'visual') localStorage.setItem(STUDIO_KEY, 'visual')
-  else localStorage.removeItem(STUDIO_KEY)
-  // A fresh start loads only what the studio needs.
-  window.location.assign(window.location.pathname)
+/** There is one app now: projects are those of outfits. */
+export function getStudio(): Studio {
+  return 'outfits'
 }

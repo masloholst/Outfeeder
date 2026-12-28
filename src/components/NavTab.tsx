@@ -1,6 +1,8 @@
-import { Heart, Palette, Search, Shirt } from 'lucide-react'
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
+import { Heart, Palette, Rows3, Search, Shirt } from 'lucide-react'
 
-export type NavSection = 'outfits' | 'in_progress' | 'analyzed' | 'library' | 'visual'
+export type NavSection = 'outfits' | 'in_progress' | 'analyzed' | 'library' | 'visual' | 'compare'
 
 function HangerIcon({ className }: { className?: string }) {
   return (
@@ -25,10 +27,11 @@ const SECTIONS = {
   analyzed: { label: 'Outfits', Icon: HangerIcon },
   library: { label: 'Items', Icon: Shirt },
   visual: { label: 'Visual', Icon: Palette },
+  compare: { label: 'Compare', Icon: Rows3 },
 }
 
 // Sticks right below the app header, which is h-12 on phones and h-14 on wider screens.
-export const NAV_CLASS = 'sticky top-12 z-[15] -mt-5 mb-5 grid grid-cols-4 border-b border-neutral-200 bg-[#f7f7f5] pt-1 sm:top-14 sm:-mt-3 sm:flex sm:items-end sm:gap-6 sm:pt-3'
+export const NAV_CLASS = 'sticky top-12 z-[15] -mt-5 mb-5 grid grid-cols-6 border-b border-neutral-200 bg-[#f7f7f5] pt-1 sm:top-14 sm:-mt-3 sm:flex sm:items-end sm:gap-6 sm:pt-3'
 
 /** Icon above the label on phones, icon next to the label on wider screens. */
 export default function NavTab({ section, selected = false, highlighted = false, buttonRef, onSelect }: {
@@ -59,4 +62,27 @@ export default function NavTab({ section, selected = false, highlighted = false,
       <span className={`whitespace-nowrap text-[12px] min-[400px]:text-[13px] sm:text-base ${selected ? 'font-semibold' : 'font-medium'}`}>{label}</span>
     </button>
   )
+}
+
+const WIDE = '(min-width: 640px)'
+const subscribeWide = (change: () => void) => {
+  const query = window.matchMedia(WIDE)
+  query.addEventListener('change', change)
+  return () => query.removeEventListener('change', change)
+}
+const isWide = () => window.matchMedia(WIDE).matches
+
+/**
+ * The sections. On wider screens they sit in the top panel next to the name; on phones in their
+ * own row below it. A portal keeps them inside the board, so outfits can still be dropped on them.
+ */
+export function NavBar({ children }: { children: React.ReactNode }) {
+  const wide = useSyncExternalStore(subscribeWide, isWide)
+  // The panel is on the page only after the first drawing, so it is looked up then.
+  const [panel, setPanel] = useState<HTMLElement | null>(null)
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useLayoutEffect(() => { setPanel(document.getElementById('header-nav')) }, [])
+  const slot = wide ? panel : null
+  if (slot) return createPortal(<nav className="flex h-full items-end gap-5">{children}</nav>, slot)
+  return <nav className={NAV_CLASS}>{children}</nav>
 }

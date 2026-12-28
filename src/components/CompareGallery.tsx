@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core'
 import type { DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { GripVertical } from 'lucide-react'
+import { ChevronLeft, ChevronRight, GripVertical } from 'lucide-react'
 import { analyzePicture, buildScheme } from '../lib/visualAnalysis'
 import type { PaletteColor, VisualPassport } from '../lib/visualAnalysis'
 import { analyzeExtras, sampleSilhouette } from '../lib/visualExtras'
@@ -108,8 +108,32 @@ export function CompareGallery({ pictures, onOpen }: { pictures: GalleryPicture[
     localStorage.setItem(ORDER_KEY, JSON.stringify(next))
   }
 
+  // Arrows instead of a scroll bar: each press moves by most of a screen.
+  const scroller = useRef<HTMLDivElement>(null)
+  const [edges, setEdges] = useState({ left: false, right: true })
+  const readEdges = () => {
+    const box = scroller.current
+    if (!box) return
+    setEdges({ left: box.scrollLeft > 4, right: box.scrollLeft + box.clientWidth < box.scrollWidth - 4 })
+  }
+  useEffect(() => {
+    readEdges()
+    window.addEventListener('resize', readEdges)
+    return () => window.removeEventListener('resize', readEdges)
+  }, [pictures.length])
+  const move = (side: -1 | 1) => {
+    const box = scroller.current
+    if (box) box.scrollBy({ left: side * Math.max(150, box.clientWidth * 0.75), behavior: 'smooth' })
+  }
+  const arrow = 'flex h-9 w-9 items-center justify-center rounded-full border border-neutral-300 bg-white text-neutral-800 shadow-sm hover:border-neutral-500 disabled:opacity-30'
+
   return (
-    <div className="overflow-x-auto">
+    <div>
+      <div className="mb-2 flex justify-end gap-2">
+        <button type="button" onClick={() => move(-1)} disabled={!edges.left} title="Scroll left" aria-label="Scroll left" className={arrow}><ChevronLeft size={20} /></button>
+        <button type="button" onClick={() => move(1)} disabled={!edges.right} title="Scroll right" aria-label="Scroll right" className={arrow}><ChevronRight size={20} /></button>
+      </div>
+    <div ref={scroller} onScroll={readEdges} className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       <div className="w-max">
         <div className={`${ROW_GRID} sticky top-0 z-[2] bg-[#faf9f7] py-1 text-sm font-semibold text-neutral-700`} style={ROW_COLUMNS}>
           <span className="sticky left-0 z-[1] bg-[#faf9f7]" />
@@ -123,6 +147,7 @@ export function CompareGallery({ pictures, onOpen }: { pictures: GalleryPicture[
           </SortableContext>
         </DndContext>
       </div>
+    </div>
     </div>
   )
 }

@@ -1,7 +1,8 @@
-import { backend, currentUserId, inProject, isAccount, projectFields, workKey } from './backend'
+import { backend, currentUserId, inMainProject, isAccount, workKey } from './backend'
 import { getLocalProjectId } from './projects'
 
 // Pictures kept in the Visual section, apart from Inspo. Their files sit in the outfits bucket.
+// On an account they all belong to the main project, whichever project is open for outfits.
 export interface Visual {
   id: string
   image_path: string
@@ -47,7 +48,7 @@ const newestFirst = (a: Visual, b: Visual) => b.created_at.localeCompare(a.creat
 export async function listVisuals(): Promise<Visual[]> {
   if (!isAccount()) return readLocalVisuals().sort(newestFirst)
   await takeInbox()
-  const { data, error } = await inProject(backend.from('visuals').select('*').eq('user_id', currentUserId))
+  const { data, error } = await inMainProject(backend.from('visuals').select('*').eq('user_id', currentUserId))
     .order('created_at', { ascending: false })
   // An account whose database has no place for them yet simply has none.
   if (error) return []
@@ -76,7 +77,7 @@ export async function addVisual(file: Blob, name: string): Promise<Visual> {
   const visual = { id, image_path: `${currentUserId}/visual-${id}.${extension}`, created_at: new Date().toISOString() }
   if (isAccount()) {
     // The row first: if the account can't keep Visual pictures, no file is left behind.
-    const { error } = await backend.from('visuals').insert({ ...visual, user_id: currentUserId, ...projectFields() })
+    const { error } = await backend.from('visuals').insert({ ...visual, user_id: currentUserId })
     if (error) {
       if (/visuals|schema cache|does not exist/i.test(error.message)) throw new VisualsUnavailableError()
       throw error

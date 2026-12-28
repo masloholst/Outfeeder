@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Copy, FolderOpen, Sparkles, Trash2 } from 'lucide-react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { ArrowLeft, Copy, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { WHAT_IFS, analyzeExtras, inListOrder, readSavedVersions, renderHidden, renderWhatIf, savedVersionsKey } from '../lib/visualExtras'
 import type { Chosen, HiddenPart, IfChoice, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { ClosestSection, ExtraSections, HideParts, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
@@ -43,19 +44,15 @@ const SCROLL_KEY = 'outfeeder:open-visual-scroll'
 const percent = (value: number) => `${Math.round(value * 100)}%`
 
 /** Pictures of the project, and the breakdown of one of them for sketching. */
-const LAYOUT_KEY = 'outfeeder:visual-gallery'
-
-export default function VisualView() {
+export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
   const [open, setOpen] = useState<{ id: string; url: Promise<string>; visual?: Visual } | null>(null)
   const [visuals, setVisuals] = useState<Visual[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tasteOpen, setTasteOpen] = useState(false)
-  // The gallery as small squares, or as rows with colours, silhouette and scheme; kept on this device.
-  const [layout, setLayout] = useState<'grid' | 'rows'>(() => (localStorage.getItem(LAYOUT_KEY) === 'rows' ? 'rows' : 'grid'))
-  function chooseLayout(value: 'grid' | 'rows') {
-    setLayout(value)
-    localStorage.setItem(LAYOUT_KEY, value)
-  }
+  // The small tools sit in the top panel, next to the name.
+  const [tools, setTools] = useState<HTMLElement | null>(null)
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useLayoutEffect(() => { setTools(document.getElementById('header-tools')) }, [])
   const tastePictures = useMemo(() => (visuals ?? []).map((visual) => ({ id: visual.id, url: () => openShown(visual) })), [visuals])
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -116,6 +113,20 @@ export default function VisualView() {
 
   return (
     <div className="pb-16">
+      <input ref={fileRef} type="file" accept="image/*" hidden onChange={openFile} />
+      {tools && createPortal(
+        <>
+          <button type="button" onClick={() => { setTasteOpen(false); fileRef.current?.click() }} title="Open a picture" aria-label="Open a picture" className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-700 text-white hover:bg-emerald-800">
+            <Plus size={18} />
+          </button>
+          {visuals && visuals.length >= 2 && (
+            <button type="button" aria-pressed={tasteOpen} onClick={() => { close(); setTasteOpen((value) => !value) }} title="Your taste" aria-label="Your taste" className={`flex h-8 w-8 items-center justify-center rounded-full ${tasteOpen ? 'bg-neutral-900 text-white' : 'text-neutral-700 hover:bg-neutral-200'}`}>
+              <Sparkles size={18} />
+            </button>
+          )}
+        </>,
+        tools,
+      )}
       {tasteOpen && !open ? (
         <>
           <button type="button" onClick={() => setTasteOpen(false)} className="mb-3 flex items-center gap-1.5 rounded-full py-1.5 pr-3 text-sm font-medium text-neutral-700 hover:text-neutral-950">
@@ -137,35 +148,7 @@ export default function VisualView() {
       ) : (
         <>
           {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
-          <div className={`mx-auto max-w-md text-center ${visuals?.length ? 'pb-5' : 'py-6'}`}>
-            {!visuals?.length && <p className="text-neutral-600">Open a picture to break it down into colours, tones and composition.</p>}
-            <div className="mt-4 grid gap-2">
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                className="flex items-center justify-center gap-2 rounded-lg bg-emerald-700 px-3 py-3 font-semibold text-white hover:bg-emerald-800"
-              >
-                <FolderOpen size={20} /> Open from device
-              </button>
-              {visuals && visuals.length >= 2 && (
-                <button type="button" onClick={() => setTasteOpen(true)} className="flex items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-3 py-2.5 font-semibold text-neutral-800 hover:border-neutral-400">
-                  <Sparkles size={18} /> Your taste
-                </button>
-              )}
-            </div>
-            <input ref={fileRef} type="file" accept="image/*" hidden onChange={openFile} />
-          </div>
-          {visuals && visuals.length > 0 && (
-            <div className="mb-3 flex justify-center">
-              <div className="inline-flex rounded-lg bg-neutral-200/70 p-1 text-sm font-semibold">
-                {([['grid', 'Pictures'], ['rows', 'Compare']] as const).map(([value, label]) => (
-                  <button key={value} type="button" aria-pressed={layout === value} onClick={() => chooseLayout(value)} className={`rounded-md px-4 py-1.5 ${layout === value ? 'bg-white text-neutral-950 shadow-sm' : 'text-neutral-600 hover:text-neutral-900'}`}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+          {!visuals?.length && <p className="py-6 text-center text-neutral-600">Press + at the top to open a picture and break it down into colours, tones and composition.</p>}
           {visuals && visuals.length > 0 && layout === 'rows' && (
             <CompareGallery
               pictures={tastePictures}
@@ -422,7 +405,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
   return (
     <div onClick={letGo}>
       {/* Back stays in sight while the breakdown scrolls. */}
-      <div className="sticky top-12 z-20 -mx-2 mb-3 flex items-center justify-between gap-3 bg-[#f7f7f5] px-2 py-1.5">
+      <div className="sticky top-[6.9rem] z-[14] -mx-2 -mt-2 mb-3 flex sm:top-14 items-center justify-between gap-3 bg-[#f7f7f5] px-2 py-1.5">
         <button
           type="button"
           onClick={onBack}
@@ -515,7 +498,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
           )}
         </div>
         <div>
-          <div role="tablist" aria-label="Breakdown" className="sticky top-[6.25rem] z-10 mb-4 grid grid-cols-2 rounded-lg bg-neutral-200 p-1 shadow-[0_0_0_6px_#f7f7f5,0_6px_12px_-4px_rgba(0,0,0,0.3)] sm:top-[6.75rem]">
+          <div role="tablist" aria-label="Breakdown" className="sticky top-[9.6rem] z-10 mb-4 grid grid-cols-2 rounded-lg bg-neutral-200 p-1 shadow-[0_0_0_6px_#f7f7f5,0_6px_12px_-4px_rgba(0,0,0,0.3)] sm:top-[6.25rem]">
             {(['passport', 'paints'] as Panel[]).map((key) => (
               <button
                 key={key}

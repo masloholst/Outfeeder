@@ -54,6 +54,12 @@ export function inProject<T extends { eq: (column: string, value: string) => T; 
   return currentProjectId ? query.eq('project_id', currentProjectId) : query.is('project_id', null)
 }
 
+/** Only rows of the main project, whatever project is open: Visual keeps all its pictures there. */
+export function inMainProject<T extends { is: (column: string, value: null) => T }>(query: T): T {
+  if (!isAccount() || !accountHasProjects) return query
+  return query.is('project_id', null)
+}
+
 /** Marks a new row as part of the open project. */
 export function projectFields(): { project_id?: string } {
   return isAccount() && currentProjectId ? { project_id: currentProjectId } : {}
