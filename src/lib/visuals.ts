@@ -46,11 +46,28 @@ const newestFirst = (a: Visual, b: Visual) => b.created_at.localeCompare(a.creat
 
 export async function listVisuals(): Promise<Visual[]> {
   if (!isAccount()) return readLocalVisuals().sort(newestFirst)
+  await takeInbox()
   const { data, error } = await inProject(backend.from('visuals').select('*').eq('user_id', currentUserId))
     .order('created_at', { ascending: false })
   // An account whose database has no place for them yet simply has none.
   if (error) return []
   return (data as Visual[]) ?? []
+}
+
+/** Pictures sent from elsewhere (PesaDrama, ComfyUI) wait in the inbox; move them into Visual. */
+async function takeInbox() {
+  const { data, error } = await backend.from('visual_inbox').select('id, name, mime, data').eq('user_id', currentUserId).order('id')
+  if (error || !data) return
+  for (const row of data as { id: number; name: string; mime: string; data: string }[]) {
+    try {
+      const bytes = Uint8Array.from(atob(row.data), (char) => char.charCodeAt(0))
+      const extension = row.mime === 'image/png' ? 'png' : row.mime === 'image/webp' ? 'webp' : 'jpg'
+      await addVisual(new Blob([bytes], { type: row.mime }), `${row.name || 'picture'}.${extension}`)
+      await backend.from('visual_inbox').delete().eq('id', row.id)
+    } catch {
+      // It stays in the inbox and is tried again next time.
+    }
+  }
 }
 
 export async function addVisual(file: Blob, name: string): Promise<Visual> {
