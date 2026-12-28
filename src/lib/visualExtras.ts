@@ -7,10 +7,20 @@ import type { PaletteColor, VisualPassport } from './visualAnalysis'
 
 const SIDE = 200
 
+/** Where the painter tapped on the figure, 0–1 across and down. */
+export interface ShapeTap { x: number; y: number }
+const shapeTaps = new WeakMap<HTMLImageElement, ShapeTap>()
+/** The figure the painter pointed at, used for this picture's silhouette from now on. */
+export function setShapeTap(image: HTMLImageElement, tap: ShapeTap | null) {
+  if (tap) shapeTaps.set(image, tap)
+  else shapeTaps.delete(image)
+}
+
 interface LabPicture {
   width: number
   height: number
   lab: Float32Array
+  tap?: ShapeTap
 }
 
 function readLab(image: HTMLImageElement, maxSide: number): LabPicture & { data: Uint8ClampedArray } {
@@ -20,7 +30,7 @@ function readLab(image: HTMLImageElement, maxSide: number): LabPicture & { data:
     const [l, a, b] = toLab(data[i * 4], data[i * 4 + 1], data[i * 4 + 2])
     lab[i * 3] = l; lab[i * 3 + 1] = a; lab[i * 3 + 2] = b
   }
-  return { data, width, height, lab }
+  return { data, width, height, lab, tap: shapeTaps.get(image) }
 }
 
 export function hexToLab(hex: string) {
@@ -253,7 +263,8 @@ function cleanMask(first: Uint8Array, width: number, height: number) {
  * instead, as a painter blocks in a notan, and the side the border has less of is the shape.
  */
 function findShapeMask(picture: LabPicture) {
-  const { lab, width, height } = picture
+  if (picture.tap) return maskFromTap(picture, picture.tap)
+  const { width, height } = picture
   const count = width * height
   const first = cleanMask(maskByBorder(picture), width, height)
   let share = 0, edge = 0, edgeCount = 0
@@ -264,7 +275,24 @@ function findShapeMask(picture: LabPicture) {
   }
   share /= count
   if (share < 0.4 && edge / edgeCount < 0.25) return first
-  // Light and dark, cut where the two halves of the tones are best apart (Otsu).
+  const { tone, best } = lightAndDark(picture)
+  let lightEdge = 0
+  for (let i = 0; i < count; i++) {
+    const x = i % width, y = (i - x) / width
+    if ((x === 0 || y === 0 || x === width - 1 || y === height - 1) && tone[i] > best) lightEdge++
+  }
+  const lightShape = lightEdge < edgeCount / 2
+  const notan = new Uint8Array(count)
+  for (let i = 0; i < count; i++) notan[i] = (tone[i] > best) === lightShape ? 1 : 0
+  const second = cleanMask(notan, width, height)
+  let secondShare = 0
+  for (let i = 0; i < count; i++) secondShare += second.mask[i]
+  return secondShare / count > 0.03 && secondShare / count < share ? second : first
+}
+
+/** Light and dark, cut where the two halves of the tones are best apart (Otsu), on slightly blurred tones. */
+function lightAndDark({ lab, width, height }: LabPicture) {
+  const count = width * height
   const histogram = new Float64Array(101)
   for (let i = 0; i < count; i++) histogram[Math.max(0, Math.min(100, Math.round(lab[i * 3])))]++
   let total = 0
@@ -279,18 +307,100 @@ function findShapeMask(picture: LabPicture) {
     if (score > bestScore) { bestScore = score; best = v }
   }
   const tone = blurField(Float32Array.from({ length: count }, (_, i) => lab[i * 3]), width, height, 1.2)
-  let lightEdge = 0
+  return { tone, best }
+}
+
+/** Grows or shrinks a mask by one pixel in every direction. */
+function spread(mask: Uint8Array, width: number, height: number, grow: boolean) {
+  const out = new Uint8Array(mask.length)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let any = false, all = true
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const v = mask[Math.min(height - 1, Math.max(0, y + dy)) * width + Math.min(width - 1, Math.max(0, x + dx))]
+        if (v) any = true
+        else all = false
+      }
+      out[y * width + x] = (grow ? any : all) ? 1 : 0
+    }
+  }
+  return out
+}
+
+/**
+ * The figure the painter tapped: everything close in colour to the place under the finger, cut where the
+ * colours of the figure and of the rest are best apart, and kept off thin bridges to the background.
+ */
+function maskFromTap(picture: LabPicture, tap: ShapeTap) {
+  const { lab, width, height } = picture
+  const count = width * height
+  const tx = Math.min(width - 1, Math.max(0, Math.floor(tap.x * width)))
+  const ty = Math.min(height - 1, Math.max(0, Math.floor(tap.y * height)))
+  const channel = (c: number) => blurField(Float32Array.from({ length: count }, (_, i) => lab[i * 3 + c]), width, height, 1.2)
+  const [L, A, B] = [channel(0), channel(1), channel(2)]
+  // The colour under the finger, from a small patch around it.
+  const near: number[][] = [[], [], []]
+  for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+    const x = tx + dx, y = ty + dy
+    if (x < 0 || y < 0 || x >= width || y >= height) continue
+    const i = y * width + x
+    near[0].push(L[i]); near[1].push(A[i]); near[2].push(B[i])
+  }
+  const median = (values: number[]) => values.sort((p, q) => p - q)[values.length >> 1]
+  const [l0, a0, b0] = near.map(median)
+  // Light and shade on the figure count for less than a change of colour.
+  const distance = Float32Array.from({ length: count }, (_, i) => Math.hypot((L[i] - l0) * 0.5, A[i] - a0, B[i] - b0))
+  const histogram = new Float64Array(121)
+  for (let i = 0; i < count; i++) histogram[Math.min(120, Math.round(distance[i]))]++
+  let total = 0
+  for (let v = 0; v <= 120; v++) total += v * histogram[v]
+  let below = 0, belowSum = 0, cut = 12, bestScore = -1
+  for (let v = 0; v < 120; v++) {
+    below += histogram[v]; belowSum += v * histogram[v]
+    const above = count - below
+    if (!below || !above) continue
+    const gap = belowSum / below - (total - belowSum) / above
+    const score = below * above * gap * gap
+    if (score > bestScore) { bestScore = score; cut = v }
+  }
+  cut = Math.max(6, Math.min(16, cut))
+  const side = Uint8Array.from({ length: count }, (_, i) => (distance[i] <= cut ? 1 : 0))
+  const opened = spread(spread(spread(spread(side, width, height, false), width, height, false), width, height, true), width, height, true)
+  // The nearest kept pixel to the tap, in case the tap fell on a thin part.
+  let start = -1
+  for (let r = 0; r < 12 && start < 0; r++) {
+    for (let dy = -r; dy <= r && start < 0; dy++) for (let dx = -r; dx <= r; dx++) {
+      const x = tx + dx, y = ty + dy
+      if (x >= 0 && y >= 0 && x < width && y < height && opened[y * width + x]) { start = y * width + x; break }
+    }
+  }
+  const base = start >= 0 ? opened : side
+  if (start < 0) start = ty * width + tx
+  const picked = new Uint8Array(count)
+  const stack = [start]
+  picked[start] = 1
+  while (stack.length) {
+    const i = stack.pop()!
+    const x = i % width, y = (i - x) / width
+    for (const j of [x > 0 ? i - 1 : -1, x < width - 1 ? i + 1 : -1, y > 0 ? i - width : -1, y < height - 1 ? i + width : -1]) {
+      if (j >= 0 && base[j] && !picked[j]) { picked[j] = 1; stack.push(j) }
+    }
+  }
+  // Fill its holes.
+  const outside = new Uint8Array(count)
   for (let i = 0; i < count; i++) {
     const x = i % width, y = (i - x) / width
-    if ((x === 0 || y === 0 || x === width - 1 || y === height - 1) && tone[i] > best) lightEdge++
+    if ((x === 0 || y === 0 || x === width - 1 || y === height - 1) && !picked[i]) { outside[i] = 1; stack.push(i) }
   }
-  const lightShape = lightEdge < edgeCount / 2
-  const notan = new Uint8Array(count)
-  for (let i = 0; i < count; i++) notan[i] = (tone[i] > best) === lightShape ? 1 : 0
-  const second = cleanMask(notan, width, height)
-  let secondShare = 0
-  for (let i = 0; i < count; i++) secondShare += second.mask[i]
-  return secondShare / count > 0.03 && secondShare / count < share ? second : first
+  while (stack.length) {
+    const i = stack.pop()!
+    const x = i % width, y = (i - x) / width
+    for (const j of [x > 0 ? i - 1 : -1, x < width - 1 ? i + 1 : -1, y > 0 ? i - width : -1, y < height - 1 ? i + width : -1]) {
+      if (j >= 0 && !picked[j] && !outside[j]) { outside[j] = 1; stack.push(j) }
+    }
+  }
+  for (let i = 0; i < count; i++) if (!outside[i]) picked[i] = 1
+  return { mask: picked, parts: 1 }
 }
 
 function drawSilhouette(mask: Uint8Array, width: number, height: number) {

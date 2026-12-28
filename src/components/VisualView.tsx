@@ -1,7 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, Copy, Plus, Sparkles, Trash2 } from 'lucide-react'
-import { WHAT_IFS, analyzeExtras, inListOrder, readSavedVersions, renderHidden, renderWhatIf, savedVersionsKey } from '../lib/visualExtras'
+import { WHAT_IFS, analyzeExtras, inListOrder, readSavedVersions, renderHidden, renderWhatIf, savedVersionsKey, setShapeTap } from '../lib/visualExtras'
+import type { ShapeTap } from '../lib/visualExtras'
+import { loadTaps, saveTap, tapOf } from '../lib/silhouetteTaps'
 import type { Chosen, HiddenPart, IfChoice, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { ClosestSection, ExtraSections, HideParts, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
 import { SortableBlocks } from './SortableBlocks'
@@ -63,6 +65,7 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
   useEffect(() => {
     let active = true
     void loadCategories().then((loaded) => { if (active) setCategories(loaded) })
+    void loadTaps().catch((cause) => console.error('Could not read the silhouette taps', cause))
     return () => { active = false }
   }, [])
   const shownFilter = filter === 'all' || filter === '' || categories.names.includes(filter) ? filter : 'all'
@@ -371,6 +374,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete, category }: { pict
     const picture = new Image()
     picture.onload = () => {
       if (!active) return
+      setShapeTap(picture, tapOf(pictureKey))
       setImage(picture)
       // Let the picture appear first: the measuring takes a moment on slow phones.
       window.setTimeout(() => {
@@ -382,7 +386,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete, category }: { pict
     picture.onerror = () => { if (active) setFailed(true) }
     picture.src = source
     return () => { active = false }
-  }, [source])
+  }, [source, pictureKey])
 
   const showMono = tones !== undefined
   useEffect(() => {
@@ -564,7 +568,12 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete, category }: { pict
               </button>
             ))}
           </div>
-          {panel === 'passport' && (passport ? <PassportTable pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} chosenIfs={chosenIfs} onWhatIf={(kind) => { setTones(undefined); setChosenVersions([]); setChosenIfs((current) => (current.includes(kind) ? current.filter((entry) => entry !== kind)
+          {panel === 'passport' && (passport ? <PassportTable onShapeTap={(tap) => {
+            if (!image) return
+            saveTap(pictureKey, tap)
+            setShapeTap(image, tap)
+            setExtras(analyzeExtras(image))
+          }} pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} chosenIfs={chosenIfs} onWhatIf={(kind) => { setTones(undefined); setChosenVersions([]); setChosenIfs((current) => (current.includes(kind) ? current.filter((entry) => entry !== kind)
         : kind !== 'original' && current.includes('original') ? ['original', kind]
         : [...current, kind].slice(-2))) }} hiding={hiding} hiddenParts={hiddenParts} savedVersions={savedVersions} chosenVersions={chosenVersions} onToggleVersion={toggleVersion} onSaveVersion={() => { keepVersions([...savedVersions, hiddenParts]); setHiddenParts([]) }} onDeleteVersion={(n) => { keepVersions(savedVersions.filter((_, m) => m !== n)); setChosenVersions([]) }} onHiding={() => { setWhatIf(null); setPicked(null); setHiding((value) => !value) }} onUndoHide={() => setHiddenParts((current) => current.slice(0, -1))} onShowAll={() => setHiddenParts([])} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
           {panel === 'paints' && <MixPanel />}
@@ -915,7 +924,7 @@ function GridPreviews({ source, passport, active, onOpen }: { source: string; pa
   )
 }
 
-function PassportTable({ pictureKey, hiding, hiddenParts, savedVersions, chosenVersions, onToggleVersion, onSaveVersion, onDeleteVersion, onHiding, onUndoHide, onShowAll, passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, chosenIfs, onWhatIf }: { pictureKey: string; hiding: boolean; hiddenParts: HiddenPart[]; savedVersions: HiddenPart[][]; chosenVersions: Chosen[]; onToggleVersion: (key: Chosen) => void; onSaveVersion: () => void; onDeleteVersion: (n: number) => void; onHiding: () => void; onUndoHide: () => void; onShowAll: () => void; extras: VisualExtras | null; chosenIfs: IfChoice[]; onWhatIf: (kind: IfChoice) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
+function PassportTable({ onShapeTap, pictureKey, hiding, hiddenParts, savedVersions, chosenVersions, onToggleVersion, onSaveVersion, onDeleteVersion, onHiding, onUndoHide, onShowAll, passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, chosenIfs, onWhatIf }: { onShapeTap: (tap: ShapeTap | null) => void; pictureKey: string; hiding: boolean; hiddenParts: HiddenPart[]; savedVersions: HiddenPart[][]; chosenVersions: Chosen[]; onToggleVersion: (key: Chosen) => void; onSaveVersion: () => void; onDeleteVersion: (n: number) => void; onHiding: () => void; onUndoHide: () => void; onShowAll: () => void; extras: VisualExtras | null; chosenIfs: IfChoice[]; onWhatIf: (kind: IfChoice) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
   const [copied, setCopied] = useState<string | null>(null)
   const [recipesOpen, setRecipesOpen] = useState(false)
   // A reference photo chosen in "Which is closest", to put this picture's look on.
@@ -1027,7 +1036,7 @@ function PassportTable({ pictureKey, hiding, hiddenParts, savedVersions, chosenV
       </section>
     ) },
     ...(extras ? [{ key: 'eye', title: 'Focus', half: true, node: <ExtraSections source={source} extras={extras} part="eye" /> }] : []),
-    ...(extras ? [{ key: 'silhouette', title: 'Silhouette', half: true, node: <ExtraSections source={source} extras={extras} part="silhouette" /> }] : []),
+    ...(extras ? [{ key: 'silhouette', title: 'Silhouette', half: true, node: <ExtraSections source={source} extras={extras} part="silhouette" tapped={tapOf(pictureKey) !== null} onShapeTap={onShapeTap} /> }] : []),
     ...(extras ? [{ key: 'edges', title: 'Edges', half: true, node: <ExtraSections source={source} extras={extras} part="edges" /> }] : []),
     { key: 'symmetry', title: 'Symmetry', node: (
         <section className="rounded-lg border border-neutral-200 bg-white p-2 pt-8" title="The picture with its mirror image over it: the sharper it looks, the more symmetrical">

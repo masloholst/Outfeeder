@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { DndContext, MouseSensor, TouchSensor, useDraggable, useDroppable, useSensor, useSensors } from '@dnd-kit/core'
 import type { DragEndEvent } from '@dnd-kit/core'
 import { CSS } from '@dnd-kit/utilities'
-import { ImagePlus, Sparkles } from 'lucide-react'
+import { ImagePlus, Pointer, RotateCcw, Sparkles } from 'lucide-react'
 import { analyzePicture, buildScheme, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
 import type { PaletteColor, SchemeMap, VisualPassport } from '../lib/visualAnalysis'
 import { WHAT_IFS, readSort, sortKey, findTaste, likeness, qualitiesFrom, renderHidden, renderWhatIf, sampleSilhouette, transferLook } from '../lib/visualExtras'
-import type { Chosen, HiddenPart, IfChoice, Likeness, Quality, Taste, VisualExtras, WhatIf } from '../lib/visualExtras'
+import type { Chosen, HiddenPart, IfChoice, Likeness, Quality, ShapeTap, Taste, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { RecipeFor } from './MixPanel'
 
 const percent = (value: number) => `${Math.round(value * 100)}%`
@@ -198,7 +198,8 @@ export function EyePath({ source, extras }: { source: string; extras: VisualExtr
 }
 
 /** One of the extra blocks: where the eye goes, the silhouette, or the edges. */
-export function ExtraSections({ source, extras, part }: { source: string; extras: VisualExtras; part: 'eye' | 'silhouette' | 'edges' }) {
+export function ExtraSections({ source, extras, part, tapped, onShapeTap }: { source: string; extras: VisualExtras; part: 'eye' | 'silhouette' | 'edges'; tapped?: boolean; onShapeTap?: (tap: ShapeTap | null) => void }) {
+  const [pointing, setPointing] = useState(false)
   const { silhouette, edges } = extras
   const card = 'rounded-lg border border-neutral-200 bg-white p-2 pt-8'
   if (part === 'eye') {
@@ -210,8 +211,47 @@ export function ExtraSections({ source, extras, part }: { source: string; extras
   }
   if (part === 'silhouette') {
     return (
-      <section className={card} title={silhouette.note}>
-        <img src={silhouette.url} alt="Silhouette: the main shapes of the picture as flat dark patches" className="mx-auto block max-h-56 max-w-full rounded" draggable={false} />
+      <section className={`relative ${card}`} title={pointing ? 'Tap the figure' : silhouette.note}>
+        {onShapeTap && (
+          <div className="absolute left-1.5 top-1.5 flex gap-1">
+            <button
+              type="button"
+              aria-pressed={pointing}
+              title="Show the figure by tapping it on the picture"
+              aria-label="Show the figure by tapping it on the picture"
+              onClick={() => setPointing((current) => !current)}
+              className={`grid h-7 w-7 place-items-center rounded-md border ${pointing ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50'}`}
+            >
+              <Pointer size={15} />
+            </button>
+            {tapped && !pointing && (
+              <button
+                type="button"
+                title="Find the figure by itself again"
+                aria-label="Find the figure by itself again"
+                onClick={() => onShapeTap(null)}
+                className="grid h-7 w-7 place-items-center rounded-md border border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50"
+              >
+                <RotateCcw size={14} />
+              </button>
+            )}
+          </div>
+        )}
+        {pointing && onShapeTap ? (
+          <img
+            src={source}
+            alt="The picture: tap the figure"
+            className="mx-auto block max-h-56 max-w-full cursor-crosshair rounded"
+            draggable={false}
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect()
+              setPointing(false)
+              onShapeTap({ x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height })
+            }}
+          />
+        ) : (
+          <img src={silhouette.url} alt="Silhouette: the main shapes of the picture as flat dark patches" className="mx-auto block max-h-56 max-w-full rounded" draggable={false} />
+        )}
       </section>
     )
   }

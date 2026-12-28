@@ -6,14 +6,15 @@ import { CSS } from '@dnd-kit/utilities'
 import { ChevronLeft, ChevronRight, GripVertical } from 'lucide-react'
 import { analyzePicture, buildScheme } from '../lib/visualAnalysis'
 import type { PaletteColor, VisualPassport } from '../lib/visualAnalysis'
-import { analyzeExtras, sampleSilhouette } from '../lib/visualExtras'
+import { analyzeExtras, sampleSilhouette, setShapeTap } from '../lib/visualExtras'
+import { tapOf } from '../lib/silhouetteTaps'
 import type { VisualExtras } from '../lib/visualExtras'
 import { ColorWheel, CompositionMap, ToneHistogram } from './VisualView'
 import { EyePath } from './VisualExtras'
 
 export interface GalleryPicture { id: string; url: () => Promise<string> }
 
-interface Row { picture: string; palette: PaletteColor[]; accents: PaletteColor[]; silhouette: string; scheme: string; passport: VisualPassport; extras: VisualExtras }
+interface Row { picture: string; palette: PaletteColor[]; accents: PaletteColor[]; silhouette: string; scheme: string; passport: VisualPassport; extras: VisualExtras; tap: string }
 
 // Measured once per picture while the page is open.
 const rows = new Map<string, Row>()
@@ -28,11 +29,16 @@ function loadImage(url: string) {
   })
 }
 
+/** Measured already, with the figure the painter last pointed at. */
+const isCurrent = (id: string) => rows.has(id) && rows.get(id)!.tap === JSON.stringify(tapOf(id))
+
 async function measure(picture: GalleryPicture): Promise<Row> {
+  const tap = tapOf(picture.id)
   const known = rows.get(picture.id)
-  if (known) return known
+  if (known && known.tap === JSON.stringify(tap)) return known
   const url = await picture.url()
   const image = await loadImage(url)
+  setShapeTap(image, tap)
   const passport = analyzePicture(image)
   const colors = [...passport.palette, ...passport.accents]
   const row: Row = {
@@ -43,6 +49,7 @@ async function measure(picture: GalleryPicture): Promise<Row> {
     scheme: buildScheme(image, colors.map((color, n) => ({ hex: color.hex, accent: n >= passport.palette.length })), 360).url,
     passport,
     extras: analyzeExtras(image),
+    tap: JSON.stringify(tap),
   }
   rows.set(picture.id, row)
   return row
@@ -64,13 +71,13 @@ function readOrder(): string[] {
 
 /** Every picture in a row of its own, with its colours, silhouette and scheme next to it, to see what they share. */
 export function CompareGallery({ pictures, onOpen }: { pictures: GalleryPicture[]; onOpen: (id: string) => void }) {
-  const [measured, setMeasured] = useState<Record<string, Row | 'failed'>>(() => Object.fromEntries(pictures.flatMap((p) => (rows.has(p.id) ? [[p.id, rows.get(p.id)!]] : []))))
+  const [measured, setMeasured] = useState<Record<string, Row | 'failed'>>(() => Object.fromEntries(pictures.flatMap((p) => (isCurrent(p.id) ? [[p.id, rows.get(p.id)!]] : []))))
 
   useEffect(() => {
     let active = true
     void (async () => {
       for (const picture of pictures) {
-        if (rows.has(picture.id)) {
+        if (isCurrent(picture.id)) {
           const row = rows.get(picture.id)!
           setMeasured((current) => (current[picture.id] ? current : { ...current, [picture.id]: row }))
           continue
