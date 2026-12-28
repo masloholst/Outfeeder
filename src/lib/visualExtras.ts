@@ -237,13 +237,24 @@ function findShapeMask(picture: LabPicture) {
     const x = i % width, y = (i - x) / width
     if ((x === 0 || y === 0 || x === width - 1 || y === height - 1) && tone[i] > best) lightEdge++
   }
-  const lightShape = lightEdge < edgeCount / 2
-  const notan = new Uint8Array(count)
-  for (let i = 0; i < count; i++) notan[i] = (tone[i] > best) === lightShape ? 1 : 0
-  const second = cleanMask(notan, width, height)
-  let secondShare = 0
-  for (let i = 0; i < count; i++) secondShare += second.mask[i]
-  return secondShare / count > 0.03 && secondShare / count < share ? second : first
+  // Each side of light and dark, cleaned: the figure is the one that keeps off the frame.
+  const sides = [lightEdge < edgeCount / 2, lightEdge >= edgeCount / 2].map((lightShape) => {
+    const notan = new Uint8Array(count)
+    for (let i = 0; i < count; i++) notan[i] = (tone[i] > best) === lightShape ? 1 : 0
+    const cleaned = cleanMask(notan, width, height)
+    let area = 0, touch = 0
+    for (let i = 0; i < count; i++) {
+      if (!cleaned.mask[i]) continue
+      area++
+      const x = i % width, y = (i - x) / width
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) touch++
+    }
+    return { ...cleaned, share: area / count, touch: touch / edgeCount }
+  }).filter((side) => side.share > 0.03 && side.share < 0.6)
+  sides.sort((p, q) => p.touch - q.touch)
+  const second = sides[0]
+  if (!second) return first
+  return second.touch < edge / edgeCount || second.share < share ? second : first
 }
 
 /** Light and dark, cut where the two halves of the tones are best apart (Otsu), on slightly blurred tones. */

@@ -55,8 +55,15 @@ export async function listVisuals(): Promise<Visual[]> {
   return (data as Visual[]) ?? []
 }
 
-/** Pictures sent from elsewhere (PesaDrama, ComfyUI) wait in the inbox; move them into Visual. */
-async function takeInbox() {
+/** Pictures sent from elsewhere (PesaDrama, ComfyUI) wait in the inbox; move them into Visual.
+ * Only one move runs at a time: two at once each added the same pictures. */
+let taking: Promise<void> | null = null
+function takeInbox() {
+  taking ??= moveInbox().finally(() => { taking = null })
+  return taking
+}
+
+async function moveInbox() {
   const { data, error } = await backend.from('visual_inbox').select('id, name, mime, data').eq('user_id', currentUserId).order('id')
   if (error || !data) return
   for (const row of data as { id: number; name: string; mime: string; data: string }[]) {
