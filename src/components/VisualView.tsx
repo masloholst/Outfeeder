@@ -4,6 +4,7 @@ import { WHAT_IFS, analyzeExtras, inListOrder, readSavedVersions, renderHidden, 
 import type { Chosen, HiddenPart, IfChoice, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { ClosestSection, ExtraSections, HideParts, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
 import { SortableBlocks } from './SortableBlocks'
+import { CompareGallery } from './CompareGallery'
 import type { Block } from './SortableBlocks'
 import { getPictureUrl, getThumbnailUrl } from '../lib/storage'
 import { analyzePicture, buildScheme, renderMono, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
@@ -42,11 +43,19 @@ const SCROLL_KEY = 'outfeeder:open-visual-scroll'
 const percent = (value: number) => `${Math.round(value * 100)}%`
 
 /** Pictures of the project, and the breakdown of one of them for sketching. */
+const LAYOUT_KEY = 'outfeeder:visual-gallery'
+
 export default function VisualView() {
   const [open, setOpen] = useState<{ id: string; url: Promise<string>; visual?: Visual } | null>(null)
   const [visuals, setVisuals] = useState<Visual[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tasteOpen, setTasteOpen] = useState(false)
+  // The gallery as small squares, or as rows with colours, silhouette and scheme; kept on this device.
+  const [layout, setLayout] = useState<'grid' | 'rows'>(() => (localStorage.getItem(LAYOUT_KEY) === 'rows' ? 'rows' : 'grid'))
+  function chooseLayout(value: 'grid' | 'rows') {
+    setLayout(value)
+    localStorage.setItem(LAYOUT_KEY, value)
+  }
   const tastePictures = useMemo(() => (visuals ?? []).map((visual) => ({ id: visual.id, url: () => openShown(visual) })), [visuals])
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -147,6 +156,23 @@ export default function VisualView() {
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={openFile} />
           </div>
           {visuals && visuals.length > 0 && (
+            <div className="mb-3 flex justify-center">
+              <div className="inline-flex rounded-lg bg-neutral-200/70 p-1 text-sm font-semibold">
+                {([['grid', 'Pictures'], ['rows', 'Compare']] as const).map(([value, label]) => (
+                  <button key={value} type="button" aria-pressed={layout === value} onClick={() => chooseLayout(value)} className={`rounded-md px-4 py-1.5 ${layout === value ? 'bg-white text-neutral-950 shadow-sm' : 'text-neutral-600 hover:text-neutral-900'}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {visuals && visuals.length > 0 && layout === 'rows' && (
+            <CompareGallery
+              pictures={tastePictures}
+              onOpen={(id) => { const visual = visuals.find((entry) => entry.id === id); if (visual) setOpen({ id: visual.id, url: openShown(visual), visual }) }}
+            />
+          )}
+          {visuals && visuals.length > 0 && layout === 'grid' && (
             <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
               {visuals.map((visual) => (
                 <button
