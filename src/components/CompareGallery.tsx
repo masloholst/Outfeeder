@@ -10,7 +10,6 @@ import { analyzeExtras, sampleSilhouette, setShapeTap } from '../lib/visualExtra
 import { tapOf } from '../lib/silhouetteTaps'
 import type { VisualExtras } from '../lib/visualExtras'
 import { ColorWheel, CompositionMap, ToneHistogram } from './VisualView'
-import { EyePath } from './VisualExtras'
 
 export interface GalleryPicture { id: string; url: () => Promise<string> }
 
@@ -55,7 +54,7 @@ async function measure(picture: GalleryPicture): Promise<Row> {
   return row
 }
 
-const COLUMNS = ['Picture', 'Colours', 'Scheme', 'Silhouette', 'Colour wheel', 'Light and dark', 'Visual weight', 'Where the eye goes', 'Detail', 'Edges', 'Lines', 'Symmetry ↔', 'Symmetry ↕', 'In short']
+const COLUMNS = ['Picture', 'Colours', 'Scheme', 'Silhouette', 'Colour wheel', 'Light and dark', 'Visual weight', 'Detail', 'Edges', 'Lines', 'Symmetry ↔', 'Symmetry ↕', 'In short']
 const ROW_GRID = 'grid gap-1.5'
 const ROW_COLUMNS = { gridTemplateColumns: `1.5rem repeat(${COLUMNS.length}, 9rem)` }
 const ORDER_KEY = 'outfeeder:compare-order'
@@ -208,9 +207,6 @@ function CompareRow({ id, row, onOpen }: { id: string; row: Row | 'failed' | und
           </div>
           <div className={cell} title={row.passport.weightCenter.label}>
             <CompositionMap source={row.picture} passport={row.passport} />
-          </div>
-          <div className={cell}>
-            <EyePath source={row.picture} extras={row.extras} />
           </div>
           <div className={`${cell} bg-black`} title={`Detail: ${row.passport.detail.label}`}>
             <img src={row.passport.edgeMap} alt="Detail" className="max-h-full max-w-full object-contain" draggable={false} />

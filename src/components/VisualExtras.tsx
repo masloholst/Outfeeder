@@ -175,40 +175,11 @@ export function HideParts({ source, image, scheme, hiding, parts, saved, chosen,
   )
 }
 
-/** The places the eye is likely to visit, numbered in order. */
-export function EyePath({ source, extras }: { source: string; extras: VisualExtras }) {
-  const stops = extras.eye
-  return (
-    <div className="relative mx-auto w-fit">
-      <img src={source} alt="" className="block max-h-56 max-w-full rounded" draggable={false} />
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
-        <polyline points={stops.map((stop) => `${stop.x * 100},${stop.y * 100}`).join(' ')} fill="none" stroke="#fff" strokeWidth={0.8} strokeDasharray="2 1.5" vectorEffect="non-scaling-stroke" />
-      </svg>
-      {stops.map((stop, n) => (
-        <span
-          key={n}
-          className="absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-emerald-600 text-xs font-bold text-white ring-2 ring-white"
-          style={{ left: `${stop.x * 100}%`, top: `${stop.y * 100}%`, opacity: 0.55 + stop.strength * 0.45 }}
-        >
-          {n + 1}
-        </span>
-      ))}
-    </div>
-  )
-}
-
-/** One of the extra blocks: where the eye goes, the silhouette, or the edges. */
-export function ExtraSections({ source, extras, part, tapped, onShapeTap }: { source: string; extras: VisualExtras; part: 'eye' | 'silhouette' | 'edges'; tapped?: boolean; onShapeTap?: (tap: ShapeTap | null) => void }) {
+/** One of the extra blocks: the silhouette or the edges. */
+export function ExtraSections({ source, extras, part, tapped, onShapeTap }: { source: string; extras: VisualExtras; part: 'silhouette' | 'edges'; tapped?: boolean; onShapeTap?: (tap: ShapeTap | null) => void }) {
   const [pointing, setPointing] = useState(false)
   const { silhouette, edges } = extras
   const card = 'rounded-lg border border-neutral-200 bg-white p-2 pt-8'
-  if (part === 'eye') {
-    return (
-      <section className={card} title={`Where the eye goes: ${extras.eye.length} ${extras.eye.length === 1 ? 'stop' : 'stops'}`}>
-        <EyePath source={source} extras={extras} />
-      </section>
-    )
-  }
   if (part === 'silhouette') {
     return (
       <section className={`relative ${card}`} title={pointing ? 'Tap the figure' : silhouette.note}>

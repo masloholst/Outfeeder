@@ -1,4 +1,4 @@
-// More ways to read a picture: where the eye goes, the main shape, its edges, light and shadow,
+// More ways to read a picture: the main shape, its edges, light and shadow,
 // "what if" changes, a taste profile over many pictures, and the look of one picture put on another.
 // All of it is plain measuring in the browser, without AI.
 
@@ -105,50 +105,6 @@ function toCanvas(width: number, height: number, fill: (out: Uint8ClampedArray) 
   fill(out.data)
   context.putImageData(out, 0, 0)
   return canvas
-}
-
-// --- where the eye goes ------------------------------------------------------
-
-export interface EyeStop { x: number; y: number; strength: number }
-
-/**
- * The places that pull the eye, in the order it is likely to visit them: what differs most
- * from its surroundings and from the picture as a whole, in lightness and in colour.
- */
-function findEyePath({ lab, width, height }: LabPicture): EyeStop[] {
-  const count = width * height
-  const light = new Float32Array(count), a = new Float32Array(count), b = new Float32Array(count)
-  let meanL = 0, meanA = 0, meanB = 0
-  for (let i = 0; i < count; i++) {
-    light[i] = lab[i * 3]; a[i] = lab[i * 3 + 1]; b[i] = lab[i * 3 + 2]
-    meanL += light[i]; meanA += a[i]; meanB += b[i]
-  }
-  meanL /= count; meanA /= count; meanB /= count
-  const around = Math.max(width, height) / 8
-  const localL = blurField(light, width, height, around), localA = blurField(a, width, height, around), localB = blurField(b, width, height, around)
-  const pull = new Float32Array(count)
-  for (let i = 0; i < count; i++) {
-    pull[i] = Math.abs(light[i] - localL[i]) * 1.2 + Math.abs(light[i] - meanL) * 0.4
-      + Math.hypot(a[i] - localA[i], b[i] - localB[i]) * 0.8 + Math.hypot(a[i] - meanA, b[i] - meanB) * 0.3
-  }
-  const field = blurField(pull, width, height, Math.max(width, height) / 40)
-  const stops: EyeStop[] = []
-  const reach = Math.max(width, height) * 0.24
-  for (let n = 0; n < 3; n++) {
-    let best = 0
-    for (let i = 1; i < count; i++) if (field[i] > field[best]) best = i
-    const value = field[best]
-    if (value <= 0 || (stops.length && value < stops[0].strength * 0.35)) break
-    const bx = best % width, by = Math.floor(best / width)
-    stops.push({ x: (bx + 0.5) / width, y: (by + 0.5) / height, strength: value })
-    for (let y = Math.max(0, Math.floor(by - reach)); y < Math.min(height, by + reach); y++) {
-      for (let x = Math.max(0, Math.floor(bx - reach)); x < Math.min(width, bx + reach); x++) {
-        if (Math.hypot(x - bx, y - by) < reach) field[y * width + x] = 0
-      }
-    }
-  }
-  const first = stops[0]?.strength || 1
-  return stops.map((stop) => ({ ...stop, strength: stop.strength / first }))
 }
 
 // --- the main shape ----------------------------------------------------------
@@ -546,7 +502,6 @@ function findLightShadow({ lab, width, height }: LabPicture, mask: Uint8Array): 
 // --- everything at once ------------------------------------------------------
 
 export interface VisualExtras {
-  eye: EyeStop[]
   silhouette: Silhouette
   edges: EdgeKinds
   light: LightShadow
@@ -556,7 +511,6 @@ export function analyzeExtras(image: HTMLImageElement): VisualExtras {
   const picture = readLab(image, SIDE)
   const { mask, parts } = findShapeMask(picture)
   return {
-    eye: findEyePath(picture),
     silhouette: { url: drawSilhouette(mask, picture.width, picture.height), ...describeSilhouette(mask, picture.width, picture.height, parts) },
     edges: findEdgeKinds(picture, mask),
     light: findLightShadow(picture, mask),

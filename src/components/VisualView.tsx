@@ -1035,7 +1035,6 @@ function PassportTable({ onShapeTap, pictureKey, hiding, hiddenParts, savedVersi
         <img src={passport.edgeMap} alt="Detail: edges of the picture" className="mx-auto block max-h-44 max-w-full rounded" draggable={false} />
       </section>
     ) },
-    ...(extras ? [{ key: 'eye', title: 'Focus', half: true, node: <ExtraSections source={source} extras={extras} part="eye" /> }] : []),
     ...(extras ? [{ key: 'silhouette', title: 'Silhouette', half: true, node: <ExtraSections source={source} extras={extras} part="silhouette" tapped={tapOf(pictureKey) !== null} onShapeTap={onShapeTap} /> }] : []),
     ...(extras ? [{ key: 'edges', title: 'Edges', half: true, node: <ExtraSections source={source} extras={extras} part="edges" /> }] : []),
     { key: 'symmetry', title: 'Symmetry', node: (
@@ -1095,7 +1094,7 @@ function PassportTable({ onShapeTap, pictureKey, hiding, hiddenParts, savedVersi
   return (
     <>
       <SortableBlocks blocks={blocks} />
-      {!extras && <p className="mt-5 text-sm text-neutral-500">Measuring focus, silhouette and edges…</p>}
+      {!extras && <p className="mt-5 text-sm text-neutral-500">Measuring silhouette and edges…</p>}
     </>
   )
 }
