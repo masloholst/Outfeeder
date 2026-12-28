@@ -155,7 +155,7 @@ export interface Silhouette {
 }
 
 /** Groups the border of the picture into a few background colours, then keeps what differs from all of them. */
-function findShapeMask({ lab, width, height }: LabPicture) {
+function maskByBorder({ lab, width, height }: LabPicture) {
   const count = width * height
   const border: number[] = []
   const ring = Math.max(2, Math.round(Math.min(width, height) * 0.03))
@@ -199,9 +199,16 @@ function findShapeMask({ lab, width, height }: LabPicture) {
     far[i] = (nearest + local) / 2
   }
   const smooth = blurField(far, width, height, 1.5)
-  let mask = new Uint8Array(count)
+  const mask = new Uint8Array(count)
   for (let i = 0; i < count; i++) mask[i] = smooth[i] > 16 ? 1 : 0
 
+  return mask
+}
+
+/** Keeps the large pieces of a mask only, at most four, and fills their holes. */
+function cleanMask(first: Uint8Array, width: number, height: number) {
+  const count = width * height
+  let mask = first
   // Keep the large pieces only, then fill their holes.
   const piece = new Int32Array(count).fill(-1)
   const sizes: number[] = []
@@ -238,6 +245,52 @@ function findShapeMask({ lab, width, height }: LabPicture) {
   }
   for (let i = 0; i < count; i++) if (!outside[i]) mask[i] = 1
   return { mask, parts: kept.size }
+}
+
+/**
+ * The main shapes. First what differs from the border colours; when that takes in most of the
+ * picture, as with a busy background around a person, the picture is split into light and dark
+ * instead, as a painter blocks in a notan, and the side the border has less of is the shape.
+ */
+function findShapeMask(picture: LabPicture) {
+  const { lab, width, height } = picture
+  const count = width * height
+  const first = cleanMask(maskByBorder(picture), width, height)
+  let share = 0, edge = 0, edgeCount = 0
+  for (let i = 0; i < count; i++) {
+    share += first.mask[i]
+    const x = i % width, y = (i - x) / width
+    if (x === 0 || y === 0 || x === width - 1 || y === height - 1) { edgeCount++; edge += first.mask[i] }
+  }
+  share /= count
+  if (share < 0.4 && edge / edgeCount < 0.25) return first
+  // Light and dark, cut where the two halves of the tones are best apart (Otsu).
+  const histogram = new Float64Array(101)
+  for (let i = 0; i < count; i++) histogram[Math.max(0, Math.min(100, Math.round(lab[i * 3])))]++
+  let total = 0
+  for (let v = 0; v <= 100; v++) total += v * histogram[v]
+  let below = 0, belowSum = 0, best = 50, bestScore = -1
+  for (let v = 0; v < 100; v++) {
+    below += histogram[v]; belowSum += v * histogram[v]
+    const above = count - below
+    if (!below || !above) continue
+    const gap = belowSum / below - (total - belowSum) / above
+    const score = below * above * gap * gap
+    if (score > bestScore) { bestScore = score; best = v }
+  }
+  const tone = blurField(Float32Array.from({ length: count }, (_, i) => lab[i * 3]), width, height, 1.2)
+  let lightEdge = 0
+  for (let i = 0; i < count; i++) {
+    const x = i % width, y = (i - x) / width
+    if ((x === 0 || y === 0 || x === width - 1 || y === height - 1) && tone[i] > best) lightEdge++
+  }
+  const lightShape = lightEdge < edgeCount / 2
+  const notan = new Uint8Array(count)
+  for (let i = 0; i < count; i++) notan[i] = (tone[i] > best) === lightShape ? 1 : 0
+  const second = cleanMask(notan, width, height)
+  let secondShare = 0
+  for (let i = 0; i < count; i++) secondShare += second.mask[i]
+  return secondShare / count > 0.03 && secondShare / count < share ? second : first
 }
 
 function drawSilhouette(mask: Uint8Array, width: number, height: number) {

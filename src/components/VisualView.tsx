@@ -5,6 +5,8 @@ import { WHAT_IFS, analyzeExtras, inListOrder, readSavedVersions, renderHidden, 
 import type { Chosen, HiddenPart, IfChoice, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { ClosestSection, ExtraSections, HideParts, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
 import { SortableBlocks } from './SortableBlocks'
+import CategoryChooser from './CategoryChooser'
+import { loadCategories, readCategories, writeCategories } from '../lib/visualCategories'
 import { CompareGallery } from './CompareGallery'
 import type { Block } from './SortableBlocks'
 import { getPictureUrl, getThumbnailUrl } from '../lib/storage'
@@ -44,6 +46,8 @@ const SCROLL_KEY = 'outfeeder:open-visual-scroll'
 const percent = (value: number) => `${Math.round(value * 100)}%`
 
 /** Pictures of the project, and the breakdown of one of them for sketching. */
+const FILTER_KEY = 'outfeeder:visual-filter'
+
 export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
   const [open, setOpen] = useState<{ id: string; url: Promise<string>; visual?: Visual } | null>(null)
   const [visuals, setVisuals] = useState<Visual[] | null>(null)
@@ -53,7 +57,34 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
   const [tools, setTools] = useState<HTMLElement | null>(null)
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useLayoutEffect(() => { setTools(document.getElementById('header-tools')) }, [])
-  const tastePictures = useMemo(() => (visuals ?? []).map((visual) => ({ id: visual.id, url: () => openShown(visual) })), [visuals])
+  // The painter's groups, and the one shown: every picture, those with no group, or one group.
+  const [categories, setCategories] = useState(readCategories)
+  const [filter, setFilter] = useState(() => localStorage.getItem(FILTER_KEY) ?? 'all')
+  useEffect(() => {
+    let active = true
+    void loadCategories().then((loaded) => { if (active) setCategories(loaded) })
+    return () => { active = false }
+  }, [])
+  const shownFilter = filter === 'all' || filter === '' || categories.names.includes(filter) ? filter : 'all'
+  function chooseFilter(value: string) {
+    setFilter(value)
+    localStorage.setItem(FILTER_KEY, value)
+  }
+  function saveCategories(next: typeof categories) {
+    setCategories(next)
+    writeCategories(next)
+  }
+  function addCategory(name: string) {
+    return categories.names.includes(name) ? categories : { ...categories, names: [...categories.names, name] }
+  }
+  function setCategoryOf(id: string, name: string, base = categories) {
+    const of = { ...base.of }
+    if (name) of[id] = name
+    else delete of[id]
+    saveCategories({ ...base, of })
+  }
+  const shownVisuals = useMemo(() => (visuals ?? []).filter((visual) => shownFilter === 'all' || (categories.of[visual.id] ?? '') === shownFilter), [visuals, shownFilter, categories])
+  const tastePictures = useMemo(() => shownVisuals.map((visual) => ({ id: visual.id, url: () => openShown(visual) })), [shownVisuals])
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -91,6 +122,8 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
     setOpen({ id, url: Promise.resolve(shown) })
     void addVisual(file, file.name).then((visual) => {
       rememberShown(visual, shown)
+      // A new picture goes into the group that is shown.
+      if (shownFilter !== 'all' && shownFilter !== '') setCategoryOf(visual.id, shownFilter)
       setVisuals((current) => [visual, ...(current ?? [])])
       setOpen((current) => (current?.id === id ? { ...current, visual } : current))
     }).catch((cause) => {
@@ -119,6 +152,14 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
           <button type="button" onClick={() => { setTasteOpen(false); fileRef.current?.click() }} title="Open a picture" aria-label="Open a picture" className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-700 text-white hover:bg-emerald-800">
             <Plus size={18} />
           </button>
+          <CategoryChooser
+            value={shownFilter}
+            names={categories.names}
+            withAll
+            label="Show pictures of a category"
+            onChange={(value) => { close(); chooseFilter(value) }}
+            onAdd={(name) => { saveCategories(addCategory(name)); chooseFilter(name) }}
+          />
           {visuals && visuals.length >= 2 && (
             <button type="button" aria-pressed={tasteOpen} onClick={() => { close(); setTasteOpen((value) => !value) }} title="Your taste" aria-label="Your taste" className={`flex h-8 w-8 items-center justify-center rounded-full ${tasteOpen ? 'bg-neutral-900 text-white' : 'text-neutral-700 hover:bg-neutral-200'}`}>
               <Sparkles size={18} />
@@ -143,12 +184,22 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
             url={open.url}
             onBack={close}
             onDelete={open.visual ? () => void remove(open.visual!) : undefined}
+            category={open.visual && (
+              <CategoryChooser
+                value={categories.of[open.visual.id] ?? ''}
+                names={categories.names}
+                label="Category of this picture"
+                onChange={(value) => setCategoryOf(open.visual!.id, value)}
+                onAdd={(name) => setCategoryOf(open.visual!.id, name, addCategory(name))}
+              />
+            )}
           />
         </>
       ) : (
         <>
           {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
           {!visuals?.length && <p className="py-6 text-center text-neutral-600">Press + at the top to open a picture and break it down into colours, tones and composition.</p>}
+          {visuals && visuals.length > 0 && shownVisuals.length === 0 && <p className="py-6 text-center text-neutral-600">No pictures in this category yet.</p>}
           {visuals && visuals.length > 0 && layout === 'rows' && (
             <CompareGallery
               pictures={tastePictures}
@@ -157,7 +208,7 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
           )}
           {visuals && visuals.length > 0 && layout === 'grid' && (
             <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
-              {visuals.map((visual) => (
+              {shownVisuals.map((visual) => (
                 <button
                   key={visual.id}
                   type="button"
@@ -196,7 +247,7 @@ function Thumbnail({ path }: { path: string }) {
   return url ? <img src={url} alt="" draggable={false} className="h-full w-full object-cover" /> : null
 }
 
-function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: string; url: Promise<string>; onBack: () => void; onDelete?: () => void }) {
+function VisualBreakdown({ pictureKey, url, onBack, onDelete, category }: { pictureKey: string; url: Promise<string>; onBack: () => void; onDelete?: () => void; category?: React.ReactNode }) {
   const [confirming, setConfirming] = useState(false)
   const [source, setSource] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
@@ -413,6 +464,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
         >
           <ArrowLeft size={18} /> Back
         </button>
+        <div className="ml-auto">{category}</div>
         {onDelete && (
           <button
             type="button"
