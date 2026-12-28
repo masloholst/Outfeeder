@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, Copy, Plus, Sparkles, Trash2 } from 'lucide-react'
-import { WHAT_IFS, analyzeExtras, inListOrder, readSavedVersions, renderHidden, renderWhatIf, savedVersionsKey, setShapeTap } from '../lib/visualExtras'
+import { WHAT_IFS, analyzeExtras, inListOrder, readSavedVersions, renderHidden, renderWhatIf, savedVersionsKey, setShapeTaps } from '../lib/visualExtras'
 import type { ShapeTap } from '../lib/visualExtras'
-import { loadTaps, saveTap, tapOf } from '../lib/silhouetteTaps'
+import { loadTaps, saveTaps, tapsOf } from '../lib/silhouetteTaps'
 import type { Chosen, HiddenPart, IfChoice, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { ClosestSection, ExtraSections, HideParts, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
 import { SortableBlocks } from './SortableBlocks'
@@ -137,6 +137,8 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
     })
   }
 
+  const [deleting, setDeleting] = useState<string | null>(null)
+
   async function remove(visual: Visual) {
     setError(null)
     try {
@@ -209,20 +211,38 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
             <CompareGallery
               pictures={tastePictures}
               onOpen={(id) => { const visual = visuals.find((entry) => entry.id === id); if (visual) setOpen({ id: visual.id, url: openShown(visual), visual }) }}
+              onDelete={(id) => { const visual = visuals.find((entry) => entry.id === id); if (visual) void remove(visual) }}
             />
           )}
           {visuals && visuals.length > 0 && layout === 'grid' && (
             <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
               {shownVisuals.map((visual) => (
-                <button
-                  key={visual.id}
-                  type="button"
-                  aria-label="Break down this picture"
-                  onClick={() => setOpen({ id: visual.id, url: openShown(visual), visual })}
-                  className="aspect-square overflow-hidden rounded-lg bg-neutral-200"
-                >
-                  <Thumbnail path={visual.image_path} />
-                </button>
+                <div key={visual.id} className="group relative">
+                  <button
+                    type="button"
+                    aria-label="Break down this picture"
+                    onClick={() => setOpen({ id: visual.id, url: openShown(visual), visual })}
+                    className="block aspect-square w-full overflow-hidden rounded-lg bg-neutral-200"
+                  >
+                    <Thumbnail path={visual.image_path} />
+                  </button>
+                  {/* The first tap asks, the second deletes. */}
+                  <button
+                    type="button"
+                    aria-label={deleting === visual.id ? 'Tap again to delete this picture' : 'Delete this picture'}
+                    title={deleting === visual.id ? 'Tap again to delete' : 'Delete'}
+                    onClick={() => {
+                      if (deleting !== visual.id) { setDeleting(visual.id); return }
+                      setDeleting(null)
+                      void remove(visual)
+                    }}
+                    onBlur={() => setDeleting((current) => (current === visual.id ? null : current))}
+                    className={`absolute right-1 top-1 flex h-7 items-center gap-1 rounded-full px-1.5 text-xs shadow-sm transition-opacity ${deleting === visual.id ? 'bg-red-600 text-white opacity-100' : 'bg-white/90 text-neutral-700 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'}`}
+                  >
+                    <Trash2 size={14} />
+                    {deleting === visual.id && <span>Tap again</span>}
+                  </button>
+                </div>
               ))}
             </div>
           )}
@@ -376,7 +396,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete, category }: { pict
     const picture = new Image()
     picture.onload = () => {
       if (!active) return
-      setShapeTap(picture, tapOf(pictureKey))
+      setShapeTaps(picture, tapsOf(pictureKey))
       setImage(picture)
       // Let the picture appear first: the measuring takes a moment on slow phones.
       window.setTimeout(() => {
@@ -570,10 +590,10 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete, category }: { pict
               </button>
             ))}
           </div>
-          {panel === 'passport' && (passport ? <PassportTable onShapeTap={(tap) => {
+          {panel === 'passport' && (passport ? <PassportTable onShapeTaps={(taps) => {
             if (!image) return
-            saveTap(pictureKey, tap)
-            setShapeTap(image, tap)
+            saveTaps(pictureKey, taps)
+            setShapeTaps(image, taps)
             setExtras(analyzeExtras(image))
           }} pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} chosenIfs={chosenIfs} onWhatIf={(kind) => { setTones(undefined); setChosenVersions([]); setChosenIfs((current) => (current.includes(kind) ? current.filter((entry) => entry !== kind)
         : kind !== 'original' && current.includes('original') ? ['original', kind]
@@ -926,7 +946,7 @@ function GridPreviews({ source, passport, active, onOpen }: { source: string; pa
   )
 }
 
-function PassportTable({ onShapeTap, pictureKey, hiding, hiddenParts, savedVersions, chosenVersions, onToggleVersion, onSaveVersion, onDeleteVersion, onHiding, onUndoHide, onShowAll, passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, chosenIfs, onWhatIf }: { onShapeTap: (tap: ShapeTap | null) => void; pictureKey: string; hiding: boolean; hiddenParts: HiddenPart[]; savedVersions: HiddenPart[][]; chosenVersions: Chosen[]; onToggleVersion: (key: Chosen) => void; onSaveVersion: () => void; onDeleteVersion: (n: number) => void; onHiding: () => void; onUndoHide: () => void; onShowAll: () => void; extras: VisualExtras | null; chosenIfs: IfChoice[]; onWhatIf: (kind: IfChoice) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
+function PassportTable({ onShapeTaps, pictureKey, hiding, hiddenParts, savedVersions, chosenVersions, onToggleVersion, onSaveVersion, onDeleteVersion, onHiding, onUndoHide, onShowAll, passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, chosenIfs, onWhatIf }: { onShapeTaps: (taps: ShapeTap[]) => void; pictureKey: string; hiding: boolean; hiddenParts: HiddenPart[]; savedVersions: HiddenPart[][]; chosenVersions: Chosen[]; onToggleVersion: (key: Chosen) => void; onSaveVersion: () => void; onDeleteVersion: (n: number) => void; onHiding: () => void; onUndoHide: () => void; onShowAll: () => void; extras: VisualExtras | null; chosenIfs: IfChoice[]; onWhatIf: (kind: IfChoice) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
   const [copied, setCopied] = useState<string | null>(null)
   const [recipesOpen, setRecipesOpen] = useState(false)
   // A reference photo chosen in "Which is closest", to put this picture's look on.
@@ -1037,7 +1057,7 @@ function PassportTable({ onShapeTap, pictureKey, hiding, hiddenParts, savedVersi
         <img src={passport.edgeMap} alt="Detail: edges of the picture" className="mx-auto block max-h-44 max-w-full rounded" draggable={false} />
       </section>
     ) },
-    ...(extras ? [{ key: 'silhouette', title: 'Silhouette', half: true, node: <ExtraSections source={source} extras={extras} part="silhouette" tapped={tapOf(pictureKey) !== null} onShapeTap={onShapeTap} /> }] : []),
+    ...(extras ? [{ key: 'silhouette', title: 'Silhouette', half: true, node: <ExtraSections source={source} extras={extras} part="silhouette" taps={tapsOf(pictureKey)} onShapeTaps={onShapeTaps} /> }] : []),
     ...(extras ? [{ key: 'edges', title: 'Edges', half: true, node: <ExtraSections source={source} extras={extras} part="edges" /> }] : []),
     { key: 'symmetry', title: 'Symmetry', node: (
         <section className="rounded-lg border border-neutral-200 bg-white p-2 pt-8" title="The picture with its mirror image over it: the sharper it looks, the more symmetrical">

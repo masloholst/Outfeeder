@@ -9,10 +9,10 @@ const SIDE = 200
 
 /** Where the painter tapped on the figure, 0–1 across and down. */
 export interface ShapeTap { x: number; y: number }
-const shapeTaps = new WeakMap<HTMLImageElement, ShapeTap>()
-/** The figure the painter pointed at, used for this picture's silhouette from now on. */
-export function setShapeTap(image: HTMLImageElement, tap: ShapeTap | null) {
-  if (tap) shapeTaps.set(image, tap)
+const shapeTaps = new WeakMap<HTMLImageElement, ShapeTap[]>()
+/** The parts of the figure the painter pointed at, used for this picture's silhouette from now on. */
+export function setShapeTaps(image: HTMLImageElement, taps: ShapeTap[]) {
+  if (taps.length) shapeTaps.set(image, taps)
   else shapeTaps.delete(image)
 }
 
@@ -20,7 +20,7 @@ interface LabPicture {
   width: number
   height: number
   lab: Float32Array
-  tap?: ShapeTap
+  taps?: ShapeTap[]
 }
 
 function readLab(image: HTMLImageElement, maxSide: number): LabPicture & { data: Uint8ClampedArray } {
@@ -30,7 +30,7 @@ function readLab(image: HTMLImageElement, maxSide: number): LabPicture & { data:
     const [l, a, b] = toLab(data[i * 4], data[i * 4 + 1], data[i * 4 + 2])
     lab[i * 3] = l; lab[i * 3 + 1] = a; lab[i * 3 + 2] = b
   }
-  return { data, width, height, lab, tap: shapeTaps.get(image) }
+  return { data, width, height, lab, taps: shapeTaps.get(image) }
 }
 
 export function hexToLab(hex: string) {
@@ -219,7 +219,7 @@ function cleanMask(first: Uint8Array, width: number, height: number) {
  * instead, as a painter blocks in a notan, and the side the border has less of is the shape.
  */
 function findShapeMask(picture: LabPicture) {
-  if (picture.tap) return maskFromTap(picture, picture.tap)
+  if (picture.taps?.length) return maskFromTaps(picture, picture.taps)
   const { width, height } = picture
   const count = width * height
   const first = cleanMask(maskByBorder(picture), width, height)
@@ -237,13 +237,24 @@ function findShapeMask(picture: LabPicture) {
     const x = i % width, y = (i - x) / width
     if ((x === 0 || y === 0 || x === width - 1 || y === height - 1) && tone[i] > best) lightEdge++
   }
-  const lightShape = lightEdge < edgeCount / 2
-  const notan = new Uint8Array(count)
-  for (let i = 0; i < count; i++) notan[i] = (tone[i] > best) === lightShape ? 1 : 0
-  const second = cleanMask(notan, width, height)
-  let secondShare = 0
-  for (let i = 0; i < count; i++) secondShare += second.mask[i]
-  return secondShare / count > 0.03 && secondShare / count < share ? second : first
+  // Each side of light and dark, cleaned: the figure is the one that keeps off the frame.
+  const sides = [lightEdge < edgeCount / 2, lightEdge >= edgeCount / 2].map((lightShape) => {
+    const notan = new Uint8Array(count)
+    for (let i = 0; i < count; i++) notan[i] = (tone[i] > best) === lightShape ? 1 : 0
+    const cleaned = cleanMask(notan, width, height)
+    let area = 0, touch = 0
+    for (let i = 0; i < count; i++) {
+      if (!cleaned.mask[i]) continue
+      area++
+      const x = i % width, y = (i - x) / width
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) touch++
+    }
+    return { ...cleaned, share: area / count, touch: touch / edgeCount }
+  }).filter((side) => side.share > 0.03 && side.share < 0.6)
+  sides.sort((p, q) => p.touch - q.touch)
+  const second = sides[0]
+  if (!second) return first
+  return second.touch < edge / edgeCount || second.share < share ? second : first
 }
 
 /** Light and dark, cut where the two halves of the tones are best apart (Otsu), on slightly blurred tones. */
@@ -281,6 +292,33 @@ function spread(mask: Uint8Array, width: number, height: number, grow: boolean) 
     }
   }
   return out
+}
+
+/** Every part the painter tapped, together, with the holes between them filled. */
+function maskFromTaps(picture: LabPicture, taps: ShapeTap[]) {
+  const { width, height } = picture
+  const joined = new Uint8Array(width * height)
+  for (const tap of taps) maskFromTap(picture, tap).mask.forEach((v, i) => { if (v) joined[i] = 1 })
+  return { mask: closeMask(joined, width, height), parts: taps.length }
+}
+
+/** Fills whatever the mask closes in, so the frame cannot be reached from it. */
+function closeMask(mask: Uint8Array, width: number, height: number) {
+  const count = width * height
+  const outside = new Uint8Array(count)
+  const stack: number[] = []
+  for (let i = 0; i < count; i++) {
+    const x = i % width, y = (i - x) / width
+    if ((x === 0 || y === 0 || x === width - 1 || y === height - 1) && !mask[i]) { outside[i] = 1; stack.push(i) }
+  }
+  while (stack.length) {
+    const i = stack.pop()!
+    const x = i % width, y = (i - x) / width
+    for (const j of [x > 0 ? i - 1 : -1, x < width - 1 ? i + 1 : -1, y > 0 ? i - width : -1, y < height - 1 ? i + width : -1]) {
+      if (j >= 0 && !mask[j] && !outside[j]) { outside[j] = 1; stack.push(j) }
+    }
+  }
+  return mask.map((_, i) => (outside[i] ? 0 : 1))
 }
 
 /**

@@ -3,11 +3,11 @@ import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, us
 import type { DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ChevronLeft, ChevronRight, GripVertical } from 'lucide-react'
+import { ChevronLeft, ChevronRight, GripVertical, Trash2 } from 'lucide-react'
 import { analyzePicture, buildScheme } from '../lib/visualAnalysis'
 import type { PaletteColor, VisualPassport } from '../lib/visualAnalysis'
-import { analyzeExtras, sampleSilhouette, setShapeTap } from '../lib/visualExtras'
-import { tapOf } from '../lib/silhouetteTaps'
+import { analyzeExtras, sampleSilhouette, setShapeTaps } from '../lib/visualExtras'
+import { tapsOf } from '../lib/silhouetteTaps'
 import type { VisualExtras } from '../lib/visualExtras'
 import { ColorWheel, CompositionMap, ToneHistogram } from './VisualView'
 
@@ -29,15 +29,15 @@ function loadImage(url: string) {
 }
 
 /** Measured already, with the figure the painter last pointed at. */
-const isCurrent = (id: string) => rows.has(id) && rows.get(id)!.tap === JSON.stringify(tapOf(id))
+const isCurrent = (id: string) => rows.has(id) && rows.get(id)!.tap === JSON.stringify(tapsOf(id))
 
 async function measure(picture: GalleryPicture): Promise<Row> {
-  const tap = tapOf(picture.id)
+  const tap = tapsOf(picture.id)
   const known = rows.get(picture.id)
   if (known && known.tap === JSON.stringify(tap)) return known
   const url = await picture.url()
   const image = await loadImage(url)
-  setShapeTap(image, tap)
+  setShapeTaps(image, tap)
   const passport = analyzePicture(image)
   const colors = [...passport.palette, ...passport.accents]
   const row: Row = {
@@ -69,7 +69,7 @@ function readOrder(): string[] {
 }
 
 /** Every picture in a row of its own, with its colours, silhouette and scheme next to it, to see what they share. */
-export function CompareGallery({ pictures, onOpen }: { pictures: GalleryPicture[]; onOpen: (id: string) => void }) {
+export function CompareGallery({ pictures, onOpen, onDelete }: { pictures: GalleryPicture[]; onOpen: (id: string) => void; onDelete?: (id: string) => void }) {
   const [measured, setMeasured] = useState<Record<string, Row | 'failed'>>(() => Object.fromEntries(pictures.flatMap((p) => (isCurrent(p.id) ? [[p.id, rows.get(p.id)!]] : []))))
 
   useEffect(() => {
@@ -148,7 +148,7 @@ export function CompareGallery({ pictures, onOpen }: { pictures: GalleryPicture[
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={end}>
           <SortableContext items={sorted.map((picture) => picture.id)} strategy={verticalListSortingStrategy}>
             <div className="space-y-2">
-              {sorted.map((picture) => <CompareRow key={picture.id} id={picture.id} row={measured[picture.id]} onOpen={() => onOpen(picture.id)} />)}
+              {sorted.map((picture) => <CompareRow key={picture.id} id={picture.id} row={measured[picture.id]} onOpen={() => onOpen(picture.id)} onDelete={onDelete && (() => onDelete(picture.id))} />)}
             </div>
           </SortableContext>
         </DndContext>
@@ -158,7 +158,8 @@ export function CompareGallery({ pictures, onOpen }: { pictures: GalleryPicture[
   )
 }
 
-function CompareRow({ id, row, onOpen }: { id: string; row: Row | 'failed' | undefined; onOpen: () => void }) {
+function CompareRow({ id, row, onOpen, onDelete }: { id: string; row: Row | 'failed' | undefined; onOpen: () => void; onDelete?: () => void }) {
+  const [asking, setAsking] = useState(false)
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id })
   // Small cells: what is drawn inside is made to fit, whatever size it has in the breakdown.
   const cell = 'flex h-36 items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-white p-1 [&_img]:!mt-0 [&_img]:!max-h-[8.5rem] [&>div]:!mt-0'
@@ -169,17 +170,32 @@ function CompareRow({ id, row, onOpen }: { id: string; row: Row | 'failed' | und
       className={`${ROW_GRID} relative ${isDragging ? 'z-[1] rounded-lg bg-[#faf9f7] opacity-90 shadow-lg' : ''}`}
       style={{ ...ROW_COLUMNS, transform: CSS.Translate.toString(transform), transition }}
     >
-      <button
-        ref={setActivatorNodeRef}
-        type="button"
-        {...attributes}
-        {...listeners}
-        title="Move this row"
-        aria-label="Move this row"
-        className="sticky left-0 z-[1] flex cursor-grab touch-none bg-[#faf9f7] items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 active:cursor-grabbing"
-      >
-        <GripVertical size={18} />
-      </button>
+      <div className="sticky left-0 z-[1] flex flex-col gap-1 bg-[#faf9f7]">
+        <button
+          ref={setActivatorNodeRef}
+          type="button"
+          {...attributes}
+          {...listeners}
+          title="Move this row"
+          aria-label="Move this row"
+          className="flex flex-1 cursor-grab touch-none items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 active:cursor-grabbing"
+        >
+          <GripVertical size={18} />
+        </button>
+        {onDelete && (
+          // The first tap asks, the second deletes the picture from Visual.
+          <button
+            type="button"
+            title={asking ? 'Tap again to delete' : 'Delete'}
+            aria-label={asking ? 'Tap again to delete this picture' : 'Delete this picture'}
+            onClick={() => (asking ? onDelete() : setAsking(true))}
+            onBlur={() => setAsking(false)}
+            className={`flex h-7 items-center justify-center rounded-md ${asking ? 'bg-red-600 text-white' : 'text-neutral-400 hover:bg-neutral-100 hover:text-red-700'}`}
+          >
+            <Trash2 size={15} />
+          </button>
+        )}
+      </div>
       {!row || row === 'failed' ? (
         <div className={`${cell} col-span-full text-sm text-neutral-500`} style={{ gridColumn: `2 / span ${COLUMNS.length}` }}>{row === 'failed' ? 'Could not measure this picture.' : 'Measuring…'}</div>
       ) : (

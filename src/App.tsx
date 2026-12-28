@@ -22,7 +22,7 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { ArrowRight, Check, ChevronUp, FolderInput, GripVertical, ImagePlus, Trash2, UnfoldHorizontal, Expand } from 'lucide-react'
-import { backend, currentUserId, inProject, loadProjects, projectFields, selectBackend, workKey } from './lib/backend'
+import { backend, currentUserId, inProject, isAccount, loadProjects, projectFields, selectBackend, workKey } from './lib/backend'
 import type { Project } from './lib/projects'
 import { getErrorMessage } from './lib/errors'
 import { LOCAL_USER_ID } from './lib/localBackend'
@@ -355,6 +355,7 @@ function OutfitsView({
   setPendingCrops,
   onOpen,
   onCompleteAnalysis,
+  onLeaveAnalysis,
   onShowLibrary,
   onShowVisual,
   addPhotoRequested,
@@ -374,6 +375,7 @@ function OutfitsView({
   setPendingCrops: React.Dispatch<React.SetStateAction<PendingCrop[]>>
   onOpen: (outfit: Outfit) => void
   onCompleteAnalysis: () => void
+  onLeaveAnalysis: () => void
   onShowLibrary: () => void
   onShowVisual: (tab: 'visual' | 'compare') => void
   addPhotoRequested: boolean
@@ -619,8 +621,8 @@ function OutfitsView({
             />
           ))}
           <NavTab section="library" onSelect={onShowLibrary} />
-          <NavTab section="visual" onSelect={() => onShowVisual('visual')} />
-          <NavTab section="compare" onSelect={() => onShowVisual('compare')} />
+          {isAccount() && <NavTab section="visual" onSelect={() => onShowVisual('visual')} />}
+          {isAccount() && <NavTab section="compare" onSelect={() => onShowVisual('compare')} />}
         </NavBar>
         {selectedStatus === 'in_progress' && analysisOutfit ? (
           <AnalysisView
@@ -633,6 +635,7 @@ function OutfitsView({
             pendingCrops={pendingCrops}
             setPendingCrops={setPendingCrops}
             onComplete={onCompleteAnalysis}
+            onDelete={() => { const outfit = analysisOutfit; void deleteOutfit(outfit).then(onLeaveAnalysis) }}
           />
         ) : (
           <KanbanColumn
@@ -806,6 +809,34 @@ function startItemSave(
 // Long enough to see the button fill with green before the analysis closes.
 const FINISH_FILL_MS = 250
 
+/** Throws this picture away instead of finishing it; the first tap only asks to tap again. */
+function DeleteAnalysisButton({ onDelete, className }: { onDelete: () => void; className: string }) {
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!asking) return
+    const timer = window.setTimeout(() => setAsking(false), 4000)
+    return () => window.clearTimeout(timer)
+  }, [asking])
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      aria-label={asking ? 'Tap again to delete this picture' : 'Delete this picture'}
+      title={asking ? 'Tap again to delete' : 'Delete'}
+      onClick={() => {
+        if (!asking) { setAsking(true); return }
+        setBusy(true)
+        onDelete()
+      }}
+      className={`flex min-w-9 items-center justify-center gap-1.5 rounded-full border px-2.5 text-sm ${asking ? 'border-red-600 bg-red-600 text-white' : 'border-neutral-300 bg-white text-neutral-600 hover:bg-neutral-50'} ${className}`}
+    >
+      <Trash2 size={18} />
+      {asking && <span>Tap again to delete</span>}
+    </button>
+  )
+}
+
 function FinishButton({ onComplete, iconSize, className }: {
   onComplete: () => void
   iconSize: number
@@ -846,7 +877,8 @@ const SWIPE_SPEED = 0.7
 
 type Gesture = 'undecided' | 'select' | 'swipe'
 
-function AnalysisView({ outfit, categories, setCategories, items, setItems, pendingCrops, setPendingCrops, onComplete }: {
+function AnalysisView({ outfit, categories, setCategories, items, setItems, pendingCrops, setPendingCrops, onComplete, onDelete }: {
+  onDelete: () => void
   outfit: Outfit
   categories: Category[]
   setCategories: React.Dispatch<React.SetStateAction<Category[]>>
@@ -1248,10 +1280,12 @@ function AnalysisView({ outfit, categories, setCategories, items, setItems, pend
   return (
     <main className="-mt-3 flex flex-col bg-[#f7f7f5] max-sm:-mb-5 sm:min-h-[calc(100vh-190px)] lg:mt-0">
       {/* Phones: floats over the photo and sticks below the navigation without taking up space. */}
-      <div className="pointer-events-none sticky top-[123px] z-10 flex h-0 justify-end sm:top-[64px] lg:hidden">
+      <div className="pointer-events-none sticky top-[123px] z-10 flex h-0 justify-end gap-2 sm:top-[64px] lg:hidden">
+        <DeleteAnalysisButton onDelete={onDelete} className="pointer-events-auto h-12 shadow-md" />
         <FinishButton onComplete={onComplete} iconSize={26} className="pointer-events-auto h-12 w-12 shadow-md" />
       </div>
-      <header className="hidden h-12 shrink-0 items-center justify-end border-y border-neutral-200 px-3 lg:flex">
+      <header className="hidden h-12 shrink-0 items-center justify-end gap-2 border-y border-neutral-200 px-3 lg:flex">
+        <DeleteAnalysisButton onDelete={onDelete} className="h-9 shadow-sm" />
         <FinishButton onComplete={onComplete} iconSize={22} className="h-9 w-9 shadow-sm" />
       </header>
       <div className="grid flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(700px,1fr)]">
@@ -1775,8 +1809,8 @@ function LibraryView({ categories, setCategories, items, setItems, onSelectStatu
           <NavTab key={status} section={status} onSelect={() => onSelectStatus(status)} />
         ))}
         <NavTab section="library" selected />
-        <NavTab section="visual" onSelect={() => onShowVisual('visual')} />
-        <NavTab section="compare" onSelect={() => onShowVisual('compare')} />
+        {isAccount() && <NavTab section="visual" onSelect={() => onShowVisual('visual')} />}
+        {isAccount() && <NavTab section="compare" onSelect={() => onShowVisual('compare')} />}
       </NavBar>
       {libraryError && <p role="alert" className="mb-3 text-sm text-red-700">{libraryError}</p>}
       {categoryToDelete && (
@@ -1948,7 +1982,9 @@ export default function App() {
 function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNode; notice?: string }) {
   const [outfitsLoaded, setOutfitsLoaded] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const { tab, setTab, selectedStatus, setSelectedStatus } = useAppNavigation()
+  const { tab: chosenTab, setTab, selectedStatus, setSelectedStatus } = useAppNavigation()
+  // Visual and Compare are the owner's own: without the account (and in the guest view) they are not there.
+  const tab = !isAccount() && (chosenTab === 'visual' || chosenTab === 'compare') ? 'outfits' : chosenTab
   const [addPhotoRequested, setAddPhotoRequested] = useState(false)
   const [outfits, setOutfits] = useState<Outfit[]>([])
   const [categories, setCategories] = useState<Category[]>([])
@@ -2113,6 +2149,7 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
             setPendingCrops={setPendingCrops}
             onOpen={(outfit) => void openAnalysis(outfit)}
             onCompleteAnalysis={() => void completeAnalysis()}
+            onLeaveAnalysis={() => { setLastAnalysis(workKey(), null); setAnalysisOutfit(null) }}
             onShowLibrary={() => setTab('library')}
             onShowVisual={showVisual}
             addPhotoRequested={addPhotoRequested}

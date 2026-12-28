@@ -176,31 +176,31 @@ export function HideParts({ source, image, scheme, hiding, parts, saved, chosen,
 }
 
 /** One of the extra blocks: the silhouette or the edges. */
-export function ExtraSections({ source, extras, part, tapped, onShapeTap }: { source: string; extras: VisualExtras; part: 'silhouette' | 'edges'; tapped?: boolean; onShapeTap?: (tap: ShapeTap | null) => void }) {
+export function ExtraSections({ source, extras, part, taps = [], onShapeTaps }: { source: string; extras: VisualExtras; part: 'silhouette' | 'edges'; taps?: ShapeTap[]; onShapeTaps?: (taps: ShapeTap[]) => void }) {
   const [pointing, setPointing] = useState(false)
   const { silhouette, edges } = extras
   const card = 'rounded-lg border border-neutral-200 bg-white p-2 pt-8'
   if (part === 'silhouette') {
     return (
-      <section className={`relative ${card}`} title={pointing ? 'Tap the figure' : silhouette.note}>
-        {onShapeTap && (
+      <section className={`relative ${card}`} title={pointing ? 'Tap each part of the figure' : silhouette.note}>
+        {onShapeTaps && (
           <div className="absolute left-1.5 top-1.5 flex gap-1">
             <button
               type="button"
               aria-pressed={pointing}
-              title="Show the figure by tapping it on the picture"
-              aria-label="Show the figure by tapping it on the picture"
+              title={pointing ? 'Done' : 'Show the figure by tapping its parts on the picture'}
+              aria-label="Show the figure by tapping its parts on the picture"
               onClick={() => setPointing((current) => !current)}
               className={`grid h-7 w-7 place-items-center rounded-md border ${pointing ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50'}`}
             >
               <Pointer size={15} />
             </button>
-            {tapped && !pointing && (
+            {taps.length > 0 && (
               <button
                 type="button"
                 title="Find the figure by itself again"
                 aria-label="Find the figure by itself again"
-                onClick={() => onShapeTap(null)}
+                onClick={() => { setPointing(false); onShapeTaps([]) }}
                 className="grid h-7 w-7 place-items-center rounded-md border border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50"
               >
                 <RotateCcw size={14} />
@@ -208,18 +208,24 @@ export function ExtraSections({ source, extras, part, tapped, onShapeTap }: { so
             )}
           </div>
         )}
-        {pointing && onShapeTap ? (
-          <img
-            src={source}
-            alt="The picture: tap the figure"
-            className="mx-auto block max-h-56 max-w-full cursor-crosshair rounded"
-            draggable={false}
-            onClick={(event) => {
-              const box = event.currentTarget.getBoundingClientRect()
-              setPointing(false)
-              onShapeTap({ x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height })
-            }}
-          />
+        {pointing && onShapeTaps ? (
+          // The picture with the figure found so far over it, so the parts still missing can be tapped too.
+          <div className="relative mx-auto w-fit">
+            <img
+              src={source}
+              alt="The picture: tap each part of the figure"
+              className="block max-h-56 max-w-full cursor-crosshair rounded"
+              draggable={false}
+              onClick={(event) => {
+                const box = event.currentTarget.getBoundingClientRect()
+                onShapeTaps([...taps, { x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height }])
+              }}
+            />
+            {taps.length > 0 && <img src={silhouette.url} alt="" className="pointer-events-none absolute inset-0 h-full w-full rounded opacity-50 mix-blend-multiply" draggable={false} />}
+            {taps.map((tap, n) => (
+              <span key={n} className="pointer-events-none absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-500 ring-2 ring-white" style={{ left: `${tap.x * 100}%`, top: `${tap.y * 100}%` }} />
+            ))}
+          </div>
         ) : (
           <img src={silhouette.url} alt="Silhouette: the main shapes of the picture as flat dark patches" className="mx-auto block max-h-56 max-w-full rounded" draggable={false} />
         )}
