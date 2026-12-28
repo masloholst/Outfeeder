@@ -2033,6 +2033,14 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
     setTab('outfits')
   }
 
+  // A press on Visual or Compare opens its gallery, even while a picture is open there.
+  const [visualVisit, setVisualVisit] = useState(0)
+  function showVisual(next: 'visual' | 'compare') {
+    sessionStorage.removeItem('outfeeder:open-visual')
+    setVisualVisit((value) => value + 1)
+    setTab(next)
+  }
+
   async function completeAnalysis() {
     if (!analysisOutfit) return
     await backend.from('outfits').update({ status: 'analyzed' }).eq('id', analysisOutfit.id)
@@ -2087,7 +2095,8 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
           }`}
         />
       )}
-      <div className="mx-auto max-w-[1600px] px-3 py-5 md:px-6">
+      {/* Compare uses all the width the screen has. */}
+      <div className={`mx-auto px-3 py-5 md:px-6 ${tab === 'compare' ? 'max-w-none' : 'max-w-[1600px]'}`}>
         {tab === 'outfits' && (
           <OutfitsView
             outfits={outfits}
@@ -2105,7 +2114,7 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
             onOpen={(outfit) => void openAnalysis(outfit)}
             onCompleteAnalysis={() => void completeAnalysis()}
             onShowLibrary={() => setTab('library')}
-            onShowVisual={setTab}
+            onShowVisual={showVisual}
             addPhotoRequested={addPhotoRequested}
             onAddPhotoRequestHandled={() => setAddPhotoRequested(false)}
           />
@@ -2117,7 +2126,7 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
             items={items}
             setItems={setItems}
             onSelectStatus={(status) => { setSelectedStatus(status); setTab('outfits') }}
-            onShowVisual={setTab}
+            onShowVisual={showVisual}
           />
         )}
         {(tab === 'visual' || tab === 'compare') && (
@@ -2127,10 +2136,10 @@ function UserApp({ userId, menu, notice }: { userId: string; menu: React.ReactNo
                 <NavTab key={status} section={status} onSelect={() => { setSelectedStatus(status); setTab('outfits') }} />
               ))}
               <NavTab section="library" onSelect={() => setTab('library')} />
-              <NavTab section="visual" selected={tab === 'visual'} onSelect={() => setTab('visual')} />
-              <NavTab section="compare" selected={tab === 'compare'} onSelect={() => setTab('compare')} />
+              <NavTab section="visual" selected={tab === 'visual'} onSelect={() => showVisual('visual')} />
+              <NavTab section="compare" selected={tab === 'compare'} onSelect={() => showVisual('compare')} />
             </NavBar>
-            <VisualView layout={tab === 'compare' ? 'rows' : 'grid'} />
+            <VisualView key={visualVisit} layout={tab === 'compare' ? 'rows' : 'grid'} />
           </>
         )}
       </div>

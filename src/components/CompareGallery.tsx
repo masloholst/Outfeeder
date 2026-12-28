@@ -48,7 +48,7 @@ async function measure(picture: GalleryPicture): Promise<Row> {
   return row
 }
 
-const COLUMNS = ['Picture', 'Colours', 'Scheme', 'Silhouette', 'Colour wheel', 'Light and dark', 'Visual weight', 'Where the eye goes', 'Detail', 'Edges', 'Lines', 'Symmetry', 'In short']
+const COLUMNS = ['Picture', 'Colours', 'Scheme', 'Silhouette', 'Colour wheel', 'Light and dark', 'Visual weight', 'Where the eye goes', 'Detail', 'Edges', 'Lines', 'Symmetry ↔', 'Symmetry ↕', 'In short']
 const ROW_GRID = 'grid gap-1.5'
 const ROW_COLUMNS = { gridTemplateColumns: `1.5rem repeat(${COLUMNS.length}, 9rem)` }
 const ORDER_KEY = 'outfeeder:compare-order'
@@ -218,6 +218,12 @@ function CompareRow({ id, row, onOpen }: { id: string; row: Row | 'failed' | und
             <div className="relative h-full w-fit overflow-hidden rounded">
               <img src={row.picture} alt="" className="block h-full max-w-full" draggable={false} />
               <img src={row.picture} alt="" className="absolute inset-0 h-full w-full opacity-50" style={{ transform: 'scaleX(-1)' }} draggable={false} />
+            </div>
+          </div>
+          <div className={cell} title={`Symmetry: top and bottom ${Math.round(row.passport.symmetry.topBottom * 100)}%`}>
+            <div className="relative h-full w-fit overflow-hidden rounded">
+              <img src={row.picture} alt="" className="block h-full max-w-full" draggable={false} />
+              <img src={row.picture} alt="" className="absolute inset-0 h-full w-full opacity-50" style={{ transform: 'scaleY(-1)' }} draggable={false} />
             </div>
           </div>
           <div className={`${cell} flex-col items-start justify-center gap-0.5 px-2 text-[11px] leading-tight text-neutral-700`}>
