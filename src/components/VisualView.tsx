@@ -637,7 +637,7 @@ function Card({ title, value, note, children }: { title: string; value: string; 
 }
 
 /** The colours on a colour wheel: the angle is the hue, the distance from the middle is how colourful. */
-function ColorWheel({ colors }: { colors: { color: PaletteColor; accent: boolean }[] }) {
+export function ColorWheel({ colors }: { colors: { color: PaletteColor; accent: boolean }[] }) {
   const size = 160, middle = size / 2, outer = 74, inner = 62, field = 56
   const placed = colors.map(({ color, accent }) => ({ color, accent, ...wheelPosition(color.hex) }))
   // Muted pictures would sit in a crowd in the middle: the wheel zooms to the most colourful one.
@@ -679,7 +679,7 @@ function ColorWheel({ colors }: { colors: { color: PaletteColor; accent: boolean
 }
 
 /** How much of the picture has each lightness, dark on the left, light on the right. */
-function ToneHistogram({ histogram }: { histogram: number[] }) {
+export function ToneHistogram({ histogram }: { histogram: number[] }) {
   const max = Math.max(...histogram) || 1
   return (
     <div className="mt-2">
@@ -703,7 +703,7 @@ function ToneHistogram({ histogram }: { histogram: number[] }) {
 }
 
 /** The picture small, with thirds, its visual weight and the empty parts shaded. */
-function CompositionMap({ source, passport }: { source: string; passport: VisualPassport }) {
+export function CompositionMap({ source, passport }: { source: string; passport: VisualPassport }) {
   return (
     <div className="relative mx-auto mt-2 w-fit">
       <img src={source} alt="" className="block max-h-44 max-w-full rounded" draggable={false} />

@@ -5,12 +5,15 @@ import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from '@dnd-kit/utilities'
 import { GripVertical } from 'lucide-react'
 import { analyzePicture, buildScheme } from '../lib/visualAnalysis'
-import type { PaletteColor } from '../lib/visualAnalysis'
-import { sampleSilhouette } from '../lib/visualExtras'
+import type { PaletteColor, VisualPassport } from '../lib/visualAnalysis'
+import { analyzeExtras, sampleSilhouette } from '../lib/visualExtras'
+import type { VisualExtras } from '../lib/visualExtras'
+import { ColorWheel, CompositionMap, ToneHistogram } from './VisualView'
+import { EyePath } from './VisualExtras'
 
 export interface GalleryPicture { id: string; url: () => Promise<string> }
 
-interface Row { picture: string; palette: PaletteColor[]; accents: PaletteColor[]; silhouette: string; scheme: string }
+interface Row { picture: string; palette: PaletteColor[]; accents: PaletteColor[]; silhouette: string; scheme: string; passport: VisualPassport; extras: VisualExtras }
 
 // Measured once per picture while the page is open.
 const rows = new Map<string, Row>()
@@ -38,13 +41,16 @@ async function measure(picture: GalleryPicture): Promise<Row> {
     accents: passport.accents,
     silhouette: sampleSilhouette(image),
     scheme: buildScheme(image, colors.map((color, n) => ({ hex: color.hex, accent: n >= passport.palette.length })), 360).url,
+    passport,
+    extras: analyzeExtras(image),
   }
   rows.set(picture.id, row)
   return row
 }
 
-const COLUMNS = ['Picture', 'Colours', 'Silhouette', 'Scheme']
-const ROW_GRID = 'grid grid-cols-[1.75rem_repeat(4,minmax(0,1fr))] gap-2'
+const COLUMNS = ['Picture', 'Colours', 'Scheme', 'Silhouette', 'Colour wheel', 'Light and dark', 'Visual weight', 'Where the eye goes', 'Detail', 'Edges', 'Lines', 'Symmetry', 'In short']
+const ROW_GRID = 'grid gap-1.5'
+const ROW_COLUMNS = { gridTemplateColumns: `1.5rem repeat(${COLUMNS.length}, 9rem)` }
 const ORDER_KEY = 'outfeeder:compare-order'
 
 function readOrder(): string[] {
@@ -104,10 +110,10 @@ export function CompareGallery({ pictures, onOpen }: { pictures: GalleryPicture[
 
   return (
     <div className="overflow-x-auto">
-      <div className="min-w-[38rem]">
-        <div className={`${ROW_GRID} sticky top-0 z-[2] bg-[#faf9f7] py-1 text-sm font-semibold text-neutral-700`}>
-          <span />
-          {COLUMNS.map((name) => <span key={name}>{name}</span>)}
+      <div className="w-max">
+        <div className={`${ROW_GRID} sticky top-0 z-[2] bg-[#faf9f7] py-1 text-sm font-semibold text-neutral-700`} style={ROW_COLUMNS}>
+          <span className="sticky left-0 z-[1] bg-[#faf9f7]" />
+          {COLUMNS.map((name, n) => <span key={name} className={`truncate text-xs ${n === 0 ? 'sticky left-6 z-[1] bg-[#faf9f7]' : ''}`}>{name}</span>)}
         </div>
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={end}>
           <SortableContext items={sorted.map((picture) => picture.id)} strategy={verticalListSortingStrategy}>
@@ -123,13 +129,14 @@ export function CompareGallery({ pictures, onOpen }: { pictures: GalleryPicture[
 
 function CompareRow({ id, row, onOpen }: { id: string; row: Row | 'failed' | undefined; onOpen: () => void }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id })
-  const cell = 'flex h-40 items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-white sm:h-56'
+  // Small cells: what is drawn inside is made to fit, whatever size it has in the breakdown.
+  const cell = 'flex h-36 items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-white p-1 [&_img]:!mt-0 [&_img]:!max-h-[8.5rem] [&>div]:!mt-0'
   return (
     <div
       ref={setNodeRef}
       data-row={id}
       className={`${ROW_GRID} relative ${isDragging ? 'z-[1] rounded-lg bg-[#faf9f7] opacity-90 shadow-lg' : ''}`}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
+      style={{ ...ROW_COLUMNS, transform: CSS.Translate.toString(transform), transition }}
     >
       <button
         ref={setActivatorNodeRef}
@@ -138,15 +145,15 @@ function CompareRow({ id, row, onOpen }: { id: string; row: Row | 'failed' | und
         {...listeners}
         title="Move this row"
         aria-label="Move this row"
-        className="flex cursor-grab touch-none items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 active:cursor-grabbing"
+        className="sticky left-0 z-[1] flex cursor-grab touch-none bg-[#faf9f7] items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 active:cursor-grabbing"
       >
         <GripVertical size={18} />
       </button>
       {!row || row === 'failed' ? (
-        <div className={`${cell} col-span-4 text-sm text-neutral-500`}>{row === 'failed' ? 'Could not measure this picture.' : 'Measuring…'}</div>
+        <div className={`${cell} col-span-full text-sm text-neutral-500`} style={{ gridColumn: `2 / span ${COLUMNS.length}` }}>{row === 'failed' ? 'Could not measure this picture.' : 'Measuring…'}</div>
       ) : (
         <>
-          <button type="button" onClick={onOpen} title="Break down this picture" className={`${cell} hover:border-neutral-400`}>
+          <button type="button" onClick={onOpen} title="Break down this picture" className={`${cell} sticky left-6 z-[1] hover:border-neutral-400`}>
             <img src={row.picture} alt="" className="max-h-full max-w-full object-contain" draggable={false} />
           </button>
           <div className={`${cell} flex-col items-stretch justify-stretch gap-[2px] border-0 bg-transparent`} aria-label="Colours">
@@ -156,10 +163,45 @@ function CompareRow({ id, row, onOpen }: { id: string; row: Row | 'failed' | und
             })}
           </div>
           <div className={cell}>
-            <img src={row.silhouette} alt="Silhouette" className="max-h-full max-w-full object-contain" draggable={false} />
+            <img src={row.scheme} alt="Scheme" className="max-h-full max-w-full object-contain" draggable={false} />
           </div>
           <div className={cell}>
-            <img src={row.scheme} alt="Scheme" className="max-h-full max-w-full object-contain" draggable={false} />
+            <img src={row.silhouette} alt="Silhouette" className="max-h-full max-w-full object-contain" draggable={false} />
+          </div>
+          <div className={`${cell} [&_svg]:h-32 [&_svg]:w-32`} title={row.passport.harmony}>
+            <ColorWheel colors={[...row.palette.map((color) => ({ color, accent: false })), ...row.accents.map((color) => ({ color, accent: true }))]} />
+          </div>
+          <div className={`${cell} flex-col items-stretch`} title={`${row.passport.brightness.label}, ${row.passport.contrast.label.toLowerCase()} contrast`}>
+            <ToneHistogram histogram={row.passport.histogram} />
+          </div>
+          <div className={cell} title={row.passport.weightCenter.label}>
+            <CompositionMap source={row.picture} passport={row.passport} />
+          </div>
+          <div className={cell}>
+            <EyePath source={row.picture} extras={row.extras} />
+          </div>
+          <div className={`${cell} bg-black`} title={`Detail: ${row.passport.detail.label}`}>
+            <img src={row.passport.edgeMap} alt="Detail" className="max-h-full max-w-full object-contain" draggable={false} />
+          </div>
+          <div className={cell} title={`Edges: ${row.extras.edges.label}`}>
+            <img src={row.extras.edges.url} alt="Edges" className="max-h-full max-w-full object-contain" draggable={false} />
+          </div>
+          <div className={`${cell} bg-black`} title={`Lines: ${row.passport.lines.label}`}>
+            <img src={row.passport.lineMap} alt="Lines" className="max-h-full max-w-full object-contain" draggable={false} />
+          </div>
+          <div className={cell} title={`Symmetry: left and right ${Math.round(row.passport.symmetry.leftRight * 100)}%`}>
+            <div className="relative h-full w-fit overflow-hidden rounded">
+              <img src={row.picture} alt="" className="block h-full max-w-full" draggable={false} />
+              <img src={row.picture} alt="" className="absolute inset-0 h-full w-full opacity-50" style={{ transform: 'scaleX(-1)' }} draggable={false} />
+            </div>
+          </div>
+          <div className={`${cell} flex-col items-start justify-center gap-0.5 px-2 text-[11px] leading-tight text-neutral-700`}>
+            <span><b>{row.passport.harmony.split(':')[0]}</b></span>
+            <span>{row.passport.temperature.label}, {row.passport.saturation.label.toLowerCase()}</span>
+            <span>{row.passport.brightness.label}, {row.passport.contrast.label.toLowerCase()} contrast</span>
+            <span>{row.passport.detail.label} detail</span>
+            <span>{row.extras.silhouette.label} silhouette</span>
+            <span>Edges {row.extras.edges.label.toLowerCase()}</span>
           </div>
         </>
       )}

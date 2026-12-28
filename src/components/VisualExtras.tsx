@@ -176,7 +176,7 @@ export function HideParts({ source, image, scheme, hiding, parts, saved, chosen,
 }
 
 /** The places the eye is likely to visit, numbered in order. */
-function EyePath({ source, extras }: { source: string; extras: VisualExtras }) {
+export function EyePath({ source, extras }: { source: string; extras: VisualExtras }) {
   const stops = extras.eye
   return (
     <div className="relative mx-auto w-fit">
