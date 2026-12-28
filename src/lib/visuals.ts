@@ -1,5 +1,6 @@
 import { backend, currentUserId, inMainProject, isAccount, workKey } from './backend'
 import { getLocalProjectId } from './projects'
+import { loadCategories, writeCategories } from './visualCategories'
 
 // Pictures kept in the Visual section, apart from Inspo. Their files sit in the outfits bucket.
 // On an account they all belong to the main project, whichever project is open for outfits.
@@ -64,13 +65,19 @@ function takeInbox() {
 }
 
 async function moveInbox() {
-  const { data, error } = await backend.from('visual_inbox').select('id, name, mime, data').eq('user_id', currentUserId).order('id')
+  const { data, error } = await backend.from('visual_inbox').select('id, name, mime, data, category').eq('user_id', currentUserId).order('id')
   if (error || !data) return
-  for (const row of data as { id: number; name: string; mime: string; data: string }[]) {
+  for (const row of data as { id: number; name: string; mime: string; data: string; category?: string }[]) {
     try {
       const bytes = Uint8Array.from(atob(row.data), (char) => char.charCodeAt(0))
       const extension = row.mime === 'image/png' ? 'png' : row.mime === 'image/webp' ? 'webp' : 'jpg'
-      await addVisual(new Blob([bytes], { type: row.mime }), `${row.name || 'picture'}.${extension}`)
+      const visual = await addVisual(new Blob([bytes], { type: row.mime }), `${row.name || 'picture'}.${extension}`)
+      // The sender says its category (PesaDrama: the theme); the picture goes into it, made if new.
+      const category = row.category?.trim()
+      if (category) {
+        const categories = await loadCategories()
+        writeCategories({ names: categories.names.includes(category) ? categories.names : [...categories.names, category], of: { ...categories.of, [visual.id]: category } })
+      }
       await backend.from('visual_inbox').delete().eq('id', row.id)
     } catch {
       // It stays in the inbox and is tried again next time.

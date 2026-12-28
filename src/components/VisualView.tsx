@@ -95,6 +95,8 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
     void listVisuals().then((list) => {
       if (!active) return
       setVisuals(list)
+      // Pictures just taken from the inbox may have been put into categories.
+      setCategories(readCategories())
       // The picture that was open before the page was reloaded opens again.
       const id = sessionStorage.getItem(OPEN_KEY)
       const visual = id ? list.find((entry) => entry.id === id) : undefined
