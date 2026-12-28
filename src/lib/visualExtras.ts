@@ -455,6 +455,21 @@ function findSparkles(lab: Float32Array, soft: Uint8ClampedArray, width: number,
 /** A part to hide: the scheme patch under a tapped point, or an area drawn round, in parts of the picture. */
 export type HiddenPart = { x: number; y: number } | { outline: [number, number][] }
 
+// Saved versions with parts hidden, per picture, on this device.
+export const savedVersionsKey = (pictureKey: string) => `outfeeder:hidden-saved:${pictureKey}`
+
+export function readSavedVersions(pictureKey: string): HiddenPart[][] {
+  try {
+    const value = JSON.parse(localStorage.getItem(savedVersionsKey(pictureKey)) ?? '[]')
+    return Array.isArray(value) ? value : []
+  } catch {
+    return []
+  }
+}
+
+/** The original, or the number of a saved version. */
+export type Chosen = 'original' | number
+
 /** The patch of the scheme under a point: all touching points of the same colour. */
 function schemePatch(index: Uint8Array, width: number, height: number, part: { x: number; y: number }, into: Uint8Array) {
   const start = Math.min(height - 1, Math.floor(part.y * height)) * width + Math.min(width - 1, Math.floor(part.x * width))
@@ -585,6 +600,36 @@ function readChanged(image: HTMLImageElement, kind: WhatIf, maxSide: number) {
   const context = canvas.getContext('2d', { willReadFrequently: true })!
   if (kind === 'mirror') { context.translate(width, 0); context.scale(-1, 1) }
   if (kind === 'soft') context.filter = `blur(${Math.max(1.5, Math.max(width, height) / 160)}px)`
+  if (kind === 'sharper') {
+    // Sharper: the picture minus a soft copy of itself, added back.
+    context.drawImage(image, 0, 0, width, height)
+    const plain = context.getImageData(0, 0, width, height)
+    context.filter = `blur(${Math.max(1, Math.max(width, height) / 300)}px)`
+    context.drawImage(image, 0, 0, width, height)
+    context.filter = 'none'
+    const soft = context.getImageData(0, 0, width, height)
+    for (let i = 0; i < plain.data.length; i += 4) for (let c = 0; c < 3; c++) plain.data[i + c] = plain.data[i + c] + (plain.data[i + c] - soft.data[i + c]) * 1.5
+    context.putImageData(plain, 0, 0)
+  }
+  if (kind === 'soft-background') {
+    // The figures stay sharp over a blurred copy of the whole picture.
+    context.filter = `blur(${Math.max(3, Math.max(width, height) / 70)}px)`
+    context.drawImage(image, 0, 0, width, height)
+    context.filter = 'none'
+    const blurred = context.getImageData(0, 0, width, height)
+    context.drawImage(image, 0, 0, width, height)
+    const sharp = context.getImageData(0, 0, width, height)
+    const small = readLab(image, SIDE)
+    const { soft: figure } = softMask(small)
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const keep = Math.min(1, maskAt(figure, small.width, small.height, (x + 0.5) / width, (y + 0.5) / height) * 1.5)
+        const i = (y * width + x) * 4
+        for (let c = 0; c < 3; c++) sharp.data[i + c] = sharp.data[i + c] * keep + blurred.data[i + c] * (1 - keep)
+      }
+    }
+    context.putImageData(sharp, 0, 0)
+  }
   if (kind === 'tighter') {
     const w = image.naturalWidth * 0.72, h = image.naturalHeight * 0.72
     context.drawImage(image, (image.naturalWidth - w) / 2, (image.naturalHeight - h) / 2, w, h, 0, 0, width, height)
@@ -594,7 +639,7 @@ function readChanged(image: HTMLImageElement, kind: WhatIf, maxSide: number) {
     context.drawImage(image, -width * 0.1, -height * 0.1, width * 1.2, height * 1.2)
     context.filter = 'none'
     context.drawImage(image, width * 0.17, height * 0.17, width * 0.66, height * 0.66)
-  } else context.drawImage(image, 0, 0, width, height)
+  } else if (kind !== 'sharper' && kind !== 'soft-background') context.drawImage(image, 0, 0, width, height)
   const data = context.getImageData(0, 0, width, height).data
   const lab = new Float32Array(width * height * 3)
   for (let i = 0; i < width * height; i++) {
@@ -604,7 +649,7 @@ function readChanged(image: HTMLImageElement, kind: WhatIf, maxSide: number) {
   return { data, width, height, lab }
 }
 
-export type WhatIf = 'no-accents' | 'cold' | 'warmer' | 'flat' | 'strong' | 'no-light-spot' | 'lighter' | 'darker' | 'clean' | 'vivid' | 'no-colour' | 'soft' | 'mirror' | 'tighter' | 'wider'
+export type WhatIf = 'no-accents' | 'cold' | 'warmer' | 'flat' | 'strong' | 'no-light-spot' | 'lighter' | 'darker' | 'clean' | 'vivid' | 'no-colour' | 'soft' | 'mirror' | 'tighter' | 'wider' | 'grain' | 'sharper' | 'soft-background'
 
 export const WHAT_IFS: { key: WhatIf; label: string; note: string }[] = [
   { key: 'no-accents', label: 'No accents', note: 'The small bright colours are taken away' },
@@ -622,7 +667,39 @@ export const WHAT_IFS: { key: WhatIf; label: string; note: string }[] = [
   { key: 'mirror', label: 'Mirrored', note: 'Left and right swapped: does it still lead the eye the same way?' },
   { key: 'tighter', label: 'Tighter crop', note: 'Less space around the figures' },
   { key: 'wider', label: 'More space', note: 'More empty space around the picture' },
+  { key: 'grain', label: 'Film grain', note: 'Fine grain over the whole picture' },
+  { key: 'sharper', label: 'Sharper', note: 'Edges and details made crisper' },
+  { key: 'soft-background', label: 'Soft background', note: 'The background blurred, the figures sharp' },
 ]
+
+/** What each change tests: if it makes the picture worse, this quality matters in it. */
+export type Quality = 'accents' | 'temperature' | 'contrast' | 'lightness' | 'film' | 'saturation' | 'detail' | 'direction' | 'space' | 'texture' | 'depth'
+
+export const QUALITY_OF: Record<WhatIf, Quality> = {
+  'no-accents': 'accents', cold: 'temperature', warmer: 'temperature', flat: 'contrast', strong: 'contrast',
+  'no-light-spot': 'lightness', lighter: 'lightness', darker: 'lightness', clean: 'film', vivid: 'saturation',
+  'no-colour': 'saturation', soft: 'detail', sharper: 'detail', mirror: 'direction', tighter: 'space', wider: 'space',
+  grain: 'texture', 'soft-background': 'depth',
+}
+
+export const QUALITY_NAMES: Record<Quality, string> = {
+  accents: 'the small bright accents', temperature: 'the warmth of the colours', contrast: 'the contrast',
+  lightness: 'how light and dark it is', film: 'the soft film blacks and whites', saturation: 'how strong the colours are',
+  detail: 'how sharp it is', direction: 'which way it leads the eye', space: 'the space around the figures',
+  texture: 'the smooth surface', depth: 'the sharp background',
+}
+
+/** From the sorting: the qualities that matter (a change made it worse) and those that can change. */
+export function qualitiesFrom(sort: Partial<Record<WhatIf, 'fine' | 'worse'>>) {
+  const matters = new Set<Quality>(), free = new Set<Quality>()
+  for (const [kind, verdict] of Object.entries(sort) as [WhatIf, 'fine' | 'worse'][]) {
+    if (verdict === 'worse') matters.add(QUALITY_OF[kind])
+  }
+  for (const [kind, verdict] of Object.entries(sort) as [WhatIf, 'fine' | 'worse'][]) {
+    if (verdict === 'fine' && !matters.has(QUALITY_OF[kind])) free.add(QUALITY_OF[kind])
+  }
+  return { matters, free }
+}
 
 /** The picture changed in one way, to see what that part does for it. */
 export function renderWhatIf(image: HTMLImageElement, kind: WhatIf, passport: VisualPassport, maxSide = 900) {
@@ -686,6 +763,10 @@ export function renderWhatIf(image: HTMLImageElement, kind: WhatIf, passport: Vi
         a *= 2; b *= 2
       } else if (kind === 'no-colour') {
         a = 0; b = 0
+      } else if (kind === 'grain') {
+        // The same grain every time: a number made from the point's place.
+        const noise = Math.sin(i * 12.9898 + 78.233) * 43758.5453
+        l = Math.min(100, Math.max(0, l + (noise - Math.floor(noise) - 0.5) * 14))
       } else if (kind === 'clean') {
         l = Math.min(100, Math.max(0, (l - low) / ((high - low) || 1) * 100))
         // Film keeps a colour in its blacks and whites; digital makes them neutral.
@@ -799,7 +880,9 @@ function softMask(picture: LabPicture, lighter: boolean | null = null) {
  * light kittens on a dark night. Otherwise the picture as a whole takes the sample's look.
  * Its most colourful points take the sample's accents.
  */
-export function transferLook(target: HTMLImageElement, sample: HTMLImageElement, passport: VisualPassport, maxSide = 1000) {
+export function transferLook(target: HTMLImageElement, sample: HTMLImageElement, passport: VisualPassport, qualities: { matters: Set<Quality>; free: Set<Quality> } = { matters: new Set(), free: new Set() }, maxSide = 1000) {
+  // What the painter found matters is copied closely; what can change keeps more of their own picture.
+  const weigh = (...names: Quality[]) => (names.some((q) => qualities.matters.has(q)) ? 1 : names.some((q) => qualities.free.has(q)) ? 0.4 : 0.85)
   const { width, height, lab } = readLab(target, maxSide)
   const count = width * height
   const sampleSmall = readLab(sample, SIDE)
@@ -830,14 +913,16 @@ export function transferLook(target: HTMLImageElement, sample: HTMLImageElement,
   for (let i = 0; i < count; i++) targetChroma += Math.hypot(lab[i * 3 + 1], lab[i * 3 + 2])
   targetChroma /= count
   // A little of the picture's own colour stays, scaled to the sample's saturation, so things stay apart.
-  const own = Math.min(0.5, 0.3 * passport.saturation.value / Math.max(1, targetChroma))
+  const colourWeight = weigh('temperature', 'saturation')
+  const own = Math.min(0.5, 0.3 * passport.saturation.value / Math.max(1, targetChroma)) * (colourWeight === 1 ? 0.5 : 1) + (1 - colourWeight) * 0.6
+  const lightWeight = weigh('lightness', 'contrast')
 
   // The most colourful points take the accents, about as much of the picture as in the sample.
   const accents = passport.accents.map((color) => hexToLab(color.hex))
   const accentShare = Math.min(0.03, passport.accents.reduce((sum, color) => sum + color.share, 0))
   let accentLine = Infinity
   const pull = new Float32Array(count)
-  if (accents.length && accentShare > 0) {
+  if (accents.length && accentShare > 0 && !(qualities.free.has('accents') && !qualities.matters.has('accents'))) {
     for (let i = 0; i < count; i++) pull[i] = Math.hypot(lab[i * 3 + 1], lab[i * 3 + 2]) * (0.5 + lab[i * 3] / 100)
     const order = Float32Array.from(pull).sort()
     accentLine = Math.max(20, order[Math.floor(count * (1 - Math.max(0.002, accentShare)))])
@@ -848,12 +933,13 @@ export function transferLook(target: HTMLImageElement, sample: HTMLImageElement,
       const bin = Math.min(BINS - 1, Math.floor(Math.min(100, Math.max(0, lab[i * 3])) / 100 * BINS))
       const inside = shapeHere[i]
       const lShape = shapeMap[bin], lBack = backMap[bin]
-      let l = bySilhouette ? lShape * inside + lBack * (1 - inside) : wholeMap[bin]
+      const matched = bySilhouette ? lShape * inside + lBack * (1 - inside) : wholeMap[bin]
+      let l = matched * lightWeight + lab[i * 3] * (1 - lightWeight)
       const step = Math.round(Math.min(100, Math.max(0, l)))
       const shapeColour = bySilhouette ? sampleShape.colour : sampleWhole.colour
       const backColour = bySilhouette ? sampleBack.colour : sampleWhole.colour
-      let a = shapeColour[step * 2] * inside + backColour[step * 2] * (1 - inside) + lab[i * 3 + 1] * own
-      let b = shapeColour[step * 2 + 1] * inside + backColour[step * 2 + 1] * (1 - inside) + lab[i * 3 + 2] * own
+      let a = (shapeColour[step * 2] * inside + backColour[step * 2] * (1 - inside)) * colourWeight + lab[i * 3 + 1] * own
+      let b = (shapeColour[step * 2 + 1] * inside + backColour[step * 2 + 1] * (1 - inside)) * colourWeight + lab[i * 3 + 2] * own
       if (pull[i] >= accentLine) {
         const hue = Math.atan2(lab[i * 3 + 2], lab[i * 3 + 1])
         // The accent closest in hue to the point's own colour.

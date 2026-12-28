@@ -5,8 +5,8 @@ import { CSS } from '@dnd-kit/utilities'
 import { ImagePlus, Sparkles } from 'lucide-react'
 import { analyzePicture, buildScheme, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
 import type { PaletteColor, SchemeMap, VisualPassport } from '../lib/visualAnalysis'
-import { WHAT_IFS, findTaste, renderHidden, renderWhatIf, transferLook } from '../lib/visualExtras'
-import type { HiddenPart, Taste, VisualExtras, WhatIf } from '../lib/visualExtras'
+import { QUALITY_NAMES, WHAT_IFS, findTaste, qualitiesFrom, renderHidden, renderWhatIf, transferLook } from '../lib/visualExtras'
+import type { Chosen, HiddenPart, Quality, Taste, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { RecipeFor } from './MixPanel'
 
 const percent = (value: number) => `${Math.round(value * 100)}%`
@@ -64,6 +64,24 @@ function DropZone({ id, title, empty, tone, children }: { id: Zone; title?: stri
     <div ref={setNodeRef} className={`rounded-lg border-2 ${tone ? 'border-dashed p-2' : ''} ${colours} ${isOver ? 'ring-2 ring-neutral-400' : ''}`}>
       {title && <p className="mb-1 text-sm font-semibold">{title}</p>}
       {children.length ? <div className="grid grid-cols-3 gap-1.5 min-[400px]:grid-cols-5">{children}</div> : <p className="py-3 text-center text-xs text-neutral-500">{empty}</p>}
+    </div>
+  )
+}
+
+const listOf = (qualities: Set<Quality>) => {
+  const names = [...qualities].map((q) => QUALITY_NAMES[q])
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] ?? ''
+}
+
+/** What the sorting says: what the picture needs, and what it can do without. */
+function Matters({ sort }: { sort: Partial<Record<WhatIf, Verdict>> }) {
+  const { matters, free } = qualitiesFrom(sort)
+  if (!matters.size && !free.size) return null
+  return (
+    <div className="mt-3 rounded-lg bg-neutral-50 p-3 text-sm">
+      {matters.size > 0 && <p><span className="font-semibold">It needs</span> {listOf(matters)}.</p>}
+      {free.size > 0 && <p className="mt-1"><span className="font-semibold">It can do without</span> {listOf(free)}.</p>}
+      <p className="mt-1 text-xs text-neutral-500">Use on my picture copies what it needs closely and keeps more of your picture elsewhere.</p>
     </div>
   )
 }
@@ -127,37 +145,29 @@ export function WhatIfPreviews({ pictureKey, image, passport, active, onOpen }: 
           <DropZone id="fine" title="Looks fine" tone="fine" empty="Drag here, or tap a picture and press Looks fine.">{tiles('fine')}</DropZone>
           <DropZone id="worse" title="Looks worse" tone="worse" empty="Drag here, or tap a picture and press Looks worse.">{tiles('worse')}</DropZone>
         </div>
+        <Matters sort={sort} />
       </DndContext>
     </div>
   )
 }
 
-const savedKey = (pictureKey: string) => `outfeeder:hidden-saved:${pictureKey}`
-
-function readSaved(pictureKey: string): HiddenPart[][] {
-  try {
-    const value = JSON.parse(localStorage.getItem(savedKey(pictureKey)) ?? '[]')
-    return Array.isArray(value) ? value : []
-  } catch {
-    return []
-  }
-}
-
 /**
  * Hiding parts of the picture: tap a patch or draw round an area. Each version can be saved, then
- * the picture is started again; the saved versions stay to compare.
+ * the picture is started again. Any two of the saved versions and the original can be seen large.
  */
-export function HideParts({ pictureKey, image, scheme, hiding, parts, onHiding, onUndo, onShowAll, onLoad }: { pictureKey: string; image: HTMLImageElement; scheme: SchemeMap; hiding: boolean; parts: HiddenPart[]; onHiding: () => void; onUndo: () => void; onShowAll: () => void; onLoad: (parts: HiddenPart[]) => void }) {
-  const [saved, setSaved] = useState(() => readSaved(pictureKey))
+export function HideParts({ source, image, scheme, hiding, parts, saved, chosen, onToggle, onSave, onDelete, onHiding, onUndo, onShowAll }: { source: string; image: HTMLImageElement; scheme: SchemeMap; hiding: boolean; parts: HiddenPart[]; saved: HiddenPart[][]; chosen: Chosen[]; onToggle: (key: Chosen) => void; onSave: () => void; onDelete: (n: number) => void; onHiding: () => void; onUndo: () => void; onShowAll: () => void }) {
   const thumbnails = useMemo(() => saved.map((version) => renderHidden(image, scheme, version, 220).toDataURL('image/jpeg', 0.8)), [saved, image, scheme])
   const current = JSON.stringify(parts)
-
-  function keep(next: HiddenPart[][]) {
-    setSaved(next)
-    localStorage.setItem(savedKey(pictureKey), JSON.stringify(next))
-  }
-
   const plain = 'flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold text-neutral-700 hover:border-neutral-400'
+  const tile = (key: Chosen, url: string, label: string) => {
+    const on = chosen.includes(key)
+    return (
+      <button type="button" aria-pressed={on} onClick={() => onToggle(key)} title="Show large; pick two to compare" className={`flex w-full flex-col items-center gap-1 rounded-md p-0.5 ${on ? 'bg-emerald-50 ring-2 ring-emerald-700' : 'hover:bg-neutral-100'}`}>
+        <img src={url} alt="" className="block w-full rounded" draggable={false} />
+        <span className="text-[11px] text-neutral-600">{label}</span>
+      </button>
+    )
+  }
   return (
     <div className="mt-2 rounded-lg border border-neutral-200 bg-white p-3">
       <div className="flex items-center justify-between gap-3">
@@ -172,33 +182,22 @@ export function HideParts({ pictureKey, image, scheme, hiding, parts, onHiding, 
       {parts.length > 0 && (
         <div className="mt-2 grid grid-cols-3 gap-2">
           <button type="button" onClick={onUndo} className={plain}>Undo</button>
-          <button
-            type="button"
-            disabled={saved.some((version) => JSON.stringify(version) === current)}
-            onClick={() => { keep([...saved, parts]); onShowAll() }}
-            className="flex-1 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-          >
-            Save
-          </button>
+          <button type="button" disabled={saved.some((version) => JSON.stringify(version) === current)} onClick={onSave} className="flex-1 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">Save</button>
           <button type="button" onClick={onShowAll} className={plain}>Start again</button>
         </div>
       )}
       {saved.length > 0 && (
         <div className="mt-3">
           <p className="mb-1 text-sm font-semibold">Saved versions</p>
+          <p className="mb-1 text-xs text-neutral-500">Pick two to see them large side by side.</p>
           <div className="grid grid-cols-3 gap-1.5 min-[400px]:grid-cols-5">
-            {thumbnails.map((url, n) => {
-              const open = JSON.stringify(saved[n]) === current
-              return (
-                <div key={n} className="relative">
-                  <button type="button" aria-pressed={open} onClick={() => onLoad(open ? [] : saved[n])} title="Show this version next to the original" className={`flex w-full flex-col items-center gap-1 rounded-md p-0.5 ${open ? 'bg-emerald-50 ring-2 ring-emerald-700' : 'hover:bg-neutral-100'}`}>
-                    <img src={url} alt="" className="block w-full rounded" draggable={false} />
-                    <span className="text-[11px] text-neutral-600">Version {n + 1}</span>
-                  </button>
-                  <button type="button" aria-label={`Delete version ${n + 1}`} onClick={() => { keep(saved.filter((_, m) => m !== n)); if (open) onShowAll() }} className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-sm leading-none text-white hover:bg-black/80">×</button>
-                </div>
-              )
-            })}
+            <div>{tile('original', source, 'Original')}</div>
+            {thumbnails.map((url, n) => (
+              <div key={n} className="relative">
+                {tile(n, url, `Version ${n + 1}`)}
+                <button type="button" aria-label={`Delete version ${n + 1}`} onClick={() => onDelete(n)} className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-sm leading-none text-white hover:bg-black/80">×</button>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -308,7 +307,7 @@ const saveOwn = (key: string, file: Blob) => ownStore('readwrite', (store) => st
 
 export function TransferSection({ pictureKey, image, passport, colors, onAddPaints }: { pictureKey: string; image: HTMLImageElement; passport: VisualPassport; colors: PaletteColor[]; onAddPaints: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null)
-  const [result, setResult] = useState<{ url: string; scheme: SchemeMap; bySilhouette: boolean } | null>(null)
+  const [result, setResult] = useState<{ url: string; scheme: SchemeMap; bySilhouette: boolean; matters: Set<Quality>; free: Set<Quality> } | null>(null)
   const [working, setWorking] = useState(false)
   const [failed, setFailed] = useState(false)
   const [picked, setPicked] = useState<number | null>(null)
@@ -337,13 +336,14 @@ export function TransferSection({ pictureKey, image, passport, colors, onAddPain
     const own = new Image()
     own.onload = () => {
       window.setTimeout(() => {
-        const { canvas, bySilhouette } = transferLook(own, image, passport)
+        const qualities = qualitiesFrom(readSort(pictureKey))
+        const { canvas, bySilhouette } = transferLook(own, image, passport, qualities)
         const url = canvas.toDataURL('image/jpeg', 0.92)
         URL.revokeObjectURL(own.src)
         const changed = new Image()
         changed.onload = () => {
           const scheme = buildScheme(changed, colors.map((color, n) => ({ hex: color.hex, accent: n >= passport.palette.length })))
-          setResult({ url, scheme, bySilhouette })
+          setResult({ url, scheme, bySilhouette, ...qualities })
           setWorking(false)
         }
         changed.src = url
@@ -384,6 +384,12 @@ export function TransferSection({ pictureKey, image, passport, colors, onAddPain
             {result.bySilhouette
               ? 'Your main shape took the colours and tones of the main shape here, and the background those of the background.'
               : 'No clear main shape was found, so the whole picture took the colours and tones of this one.'}
+          </p>
+        )}
+        {result && (result.matters.size > 0 || result.free.size > 0) && (
+          <p className="mt-1 text-sm text-neutral-700">
+            {result.matters.size > 0 && <>Copied closely: {listOf(result.matters)}. </>}
+            {result.free.size > 0 && <>Closer to your picture: {listOf(result.free)}.</>}
           </p>
         )}
         {result && picked !== null && colors[picked] && <div className="mt-2"><RecipeFor key={colors[picked].hex} hex={colors[picked].hex} onAddPaints={onAddPaints} /></div>}

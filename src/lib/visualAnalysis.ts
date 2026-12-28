@@ -556,23 +556,29 @@ function drawLines(magnitude: Float32Array, direction: Uint8Array, lab: Float32A
 /** Looks for a beat in narrow bands of the picture, where the whole picture has none. */
 function findLocalRhythm(magnitude: Float32Array, width: number, height: number): VisualPassport['rhythm']['local'] {
   let best: (NonNullable<VisualPassport['rhythm']['local']> & { strength: number }) | null = null
-  const spans = [[0, 1], [0, 0.5], [0.25, 0.75], [0.5, 1]]
+  let total = 0
+  for (let i = 0; i < magnitude.length; i++) total += magnitude[i]
+  const mean = total / magnitude.length
+  const spans = [[0, 1], [0, 0.5], [0.25, 0.75], [0.5, 1], [0, 1 / 3], [1 / 6, 0.5], [1 / 3, 2 / 3], [0.5, 5 / 6], [2 / 3, 1]]
   for (const along of ['down', 'across'] as const) {
     const side = along === 'down' ? width : height, length = along === 'down' ? height : width
     const band = Math.max(4, Math.round(side / 8))
     for (let start = 0; start + band <= side; start += Math.max(2, Math.round(band / 2))) {
       for (const [from, to] of spans) {
         const a = Math.floor(from * length), b = Math.floor(to * length)
-        if (b - a < 40) continue
+        if (b - a < 30) continue
         const profile = new Float64Array(b - a)
         for (let t = a; t < b; t++) {
           for (let u = start; u < start + band; u++) {
             profile[t - a] += along === 'down' ? magnitude[t * width + u] : magnitude[u * width + t]
           }
         }
+        // A rhythm is made of clear marks, like light on water: a faint texture, like ripples in sand, is not one.
+        const energy = profile.reduce((sum, v) => sum + v, 0) / (profile.length * band)
+        if (energy < mean * 1.2) continue
         const beat = findRepeat(profile)
         const repeats = beat.lag ? Math.round((b - a) / beat.lag) : 0
-        if (beat.strength <= 0.5 || repeats < 3) continue
+        if (beat.strength <= 0.6 || repeats < 3) continue
         // A longer stretch with the same beat says more than a short one.
         const strength = beat.strength * (0.7 + 0.3 * (to - from))
         if (best && best.strength >= strength) continue

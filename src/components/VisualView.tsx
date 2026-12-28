@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Copy, FolderOpen, Sparkles, Trash2 } from 'lucide-react'
-import { WHAT_IFS, analyzeExtras, renderHidden, renderWhatIf } from '../lib/visualExtras'
-import type { HiddenPart, VisualExtras, WhatIf } from '../lib/visualExtras'
+import { WHAT_IFS, analyzeExtras, readSavedVersions, renderHidden, renderWhatIf, savedVersionsKey } from '../lib/visualExtras'
+import type { Chosen, HiddenPart, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { ExtraSections, HideParts, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
 import { getPictureUrl, getThumbnailUrl } from '../lib/storage'
 import { analyzePicture, buildScheme, renderMono, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
@@ -209,6 +209,17 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
   const [hiding, setHiding] = useState(false)
   const [hiddenParts, setHiddenParts] = useState<HiddenPart[]>([])
   const [hiddenUrl, setHiddenUrl] = useState<string | null>(null)
+  // Saved versions with parts hidden, and up to two of them (or the original) chosen to see large.
+  const [savedVersions, setSavedVersions] = useState<HiddenPart[][]>(() => readSavedVersions(pictureKey))
+  const [chosenVersions, setChosenVersions] = useState<Chosen[]>([])
+  function keepVersions(next: HiddenPart[][]) {
+    setSavedVersions(next)
+    localStorage.setItem(savedVersionsKey(pictureKey), JSON.stringify(next))
+  }
+  function toggleVersion(key: Chosen) {
+    setWhatIf(null)
+    setChosenVersions((current) => (current.includes(key) ? current.filter((entry) => entry !== key) : [...current, key].slice(-2)))
+  }
   // The line being drawn round an area to hide, in parts of the picture.
   const [stroke, setStroke] = useState<[number, number][] | null>(null)
 
@@ -234,6 +245,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
     // A short touch hides the patch under it; a line drawn round hides what it encloses.
     const part: HiddenPart = size < 0.03 || stroke.length < 4 ? { x: stroke[0][0], y: stroke[0][1] } : { outline: stroke }
     setHiddenParts((current) => [...current, part])
+    setChosenVersions([])
     setStroke(null)
   }
 
@@ -247,6 +259,14 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
     () => (image && passport ? buildScheme(image, pickColors.map((color, n) => ({ hex: color.hex, accent: n >= passport.palette.length }))) : null),
     [image, passport, pickColors],
   )
+  const chosenViews = useMemo(() => {
+    if (!image || !scheme || chosenVersions.length === 0) return []
+    const views = chosenVersions.map((key) => key === 'original'
+      ? { label: 'Original', url: source! }
+      : { label: `Version ${key + 1}`, url: renderHidden(image, scheme, savedVersions[key] ?? []).toDataURL('image/jpeg', 0.9) })
+    // One version alone is seen next to the original.
+    return views.length === 1 && chosenVersions[0] !== 'original' ? [{ label: 'Original', url: source! }, ...views] : views
+  }, [image, scheme, chosenVersions, savedVersions, source])
   const highlight = useMemo(() => (scheme && picked !== null ? schemeHighlight(scheme, picked) : null), [scheme, picked])
   const pickable = passport !== null && panel === 'passport'
 
@@ -384,11 +404,15 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
           {!image && !failed && <div className="py-16"><CatLoader /></div>}
           {image && shown && (() => {
             // With a "what if" chosen, the picture as it is and the changed one side by side.
-            const hidingShown = hiddenParts.length > 0 && hiddenUrl !== null && whatIf === null
-            const compare = hidingShown || (whatIf !== null && whatIfUrl !== null)
+            const versionsShown = chosenViews.length > 1 && whatIf === null
+            const hidingShown = !versionsShown && hiddenParts.length > 0 && hiddenUrl !== null && whatIf === null
+            const compare = versionsShown || hidingShown || (whatIf !== null && whatIfUrl !== null)
             const one = (src: string, label?: string) => (
-              <figure
-                className={`relative m-0 min-w-0 ${hiding ? 'touch-none' : ''}`}
+              <figure className="m-0 min-w-0">
+                {/* The name above the picture, so it does not change how the picture looks. */}
+                {label && <figcaption className="mb-1 text-xs font-semibold text-neutral-700">{label}</figcaption>}
+                <div
+                className={`relative ${hiding ? 'touch-none' : ''}`}
                 onPointerDown={strokeStart}
                 onPointerMove={strokeMove}
                 onPointerUp={strokeEnd}
@@ -410,7 +434,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
                     <polygon points={stroke.map(([x, y]) => `${x * 100},${y * 100}`).join(' ')} fill="rgba(255,255,255,0.25)" stroke="#fff" strokeWidth={2} strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />
                   </svg>
                 )}
-                {label && <figcaption className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-xs font-semibold text-white">{label}</figcaption>}
+                </div>
               </figure>
             )
             return (
@@ -421,7 +445,9 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
                   : 'w-[min(100%,calc(52vh*var(--ratio)))] lg:w-[min(100%,calc((100dvh-11rem)*var(--ratio)))]'}
                 style={{ '--ratio': image.naturalWidth / image.naturalHeight } as React.CSSProperties}
               >
-                {compare ? (
+                {versionsShown ? (
+                  <>{chosenViews.map((view) => <Fragment key={view.label}>{one(view.url, view.label)}</Fragment>)}</>
+                ) : compare ? (
                   <>
                     {one(showMono && mono ? mono : source!, 'Original')}
                     {hidingShown ? one(hiddenUrl!, 'Parts hidden') : one(whatIfUrl!, WHAT_IFS.find((entry) => entry.key === whatIfShown?.kind)?.label)}
@@ -455,7 +481,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
               </button>
             ))}
           </div>
-          {panel === 'passport' && (passport ? <PassportTable pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} whatIf={whatIf} onWhatIf={(kind) => { setTones(undefined); setWhatIf((current) => (current === kind ? null : kind)) }} hiding={hiding} hiddenParts={hiddenParts} onLoadHidden={(parts) => { setWhatIf(null); setHiddenParts(parts) }} onHiding={() => { setWhatIf(null); setPicked(null); setHiding((value) => !value) }} onUndoHide={() => setHiddenParts((current) => current.slice(0, -1))} onShowAll={() => setHiddenParts([])} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
+          {panel === 'passport' && (passport ? <PassportTable pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} whatIf={whatIf} onWhatIf={(kind) => { setTones(undefined); setChosenVersions([]); setWhatIf((current) => (current === kind ? null : kind)) }} hiding={hiding} hiddenParts={hiddenParts} savedVersions={savedVersions} chosenVersions={chosenVersions} onToggleVersion={toggleVersion} onSaveVersion={() => { keepVersions([...savedVersions, hiddenParts]); setHiddenParts([]) }} onDeleteVersion={(n) => { keepVersions(savedVersions.filter((_, m) => m !== n)); setChosenVersions([]) }} onHiding={() => { setWhatIf(null); setPicked(null); setHiding((value) => !value) }} onUndoHide={() => setHiddenParts((current) => current.slice(0, -1))} onShowAll={() => setHiddenParts([])} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
           {panel === 'paints' && <MixPanel />}
         </div>
       </div>
@@ -808,7 +834,7 @@ function GridPreviews({ source, passport, active, onOpen }: { source: string; pa
   )
 }
 
-function PassportTable({ pictureKey, hiding, hiddenParts, onLoadHidden, onHiding, onUndoHide, onShowAll, passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, whatIf, onWhatIf }: { pictureKey: string; hiding: boolean; hiddenParts: HiddenPart[]; onLoadHidden: (parts: HiddenPart[]) => void; onHiding: () => void; onUndoHide: () => void; onShowAll: () => void; extras: VisualExtras | null; whatIf: WhatIf | null; onWhatIf: (kind: WhatIf) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
+function PassportTable({ pictureKey, hiding, hiddenParts, savedVersions, chosenVersions, onToggleVersion, onSaveVersion, onDeleteVersion, onHiding, onUndoHide, onShowAll, passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, whatIf, onWhatIf }: { pictureKey: string; hiding: boolean; hiddenParts: HiddenPart[]; savedVersions: HiddenPart[][]; chosenVersions: Chosen[]; onToggleVersion: (key: Chosen) => void; onSaveVersion: () => void; onDeleteVersion: (n: number) => void; onHiding: () => void; onUndoHide: () => void; onShowAll: () => void; extras: VisualExtras | null; whatIf: WhatIf | null; onWhatIf: (kind: WhatIf) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
   const [copied, setCopied] = useState<string | null>(null)
   const [recipesOpen, setRecipesOpen] = useState(false)
   const { palette, accents, temperature, symmetry, lines, rhythm } = passport
@@ -861,7 +887,7 @@ function PassportTable({ pictureKey, hiding, hiddenParts, onLoadHidden, onHiding
       <section>
         <h2 className="mb-2 text-lg font-bold">What if</h2>
         <WhatIfPreviews pictureKey={pictureKey} image={image} passport={passport} active={whatIf} onOpen={onWhatIf} />
-        {scheme && <HideParts pictureKey={pictureKey} image={image} scheme={scheme} hiding={hiding} parts={hiddenParts} onHiding={onHiding} onUndo={onUndoHide} onShowAll={onShowAll} onLoad={onLoadHidden} />}
+        {scheme && <HideParts source={source} image={image} scheme={scheme} hiding={hiding} parts={hiddenParts} saved={savedVersions} chosen={chosenVersions} onToggle={onToggleVersion} onSave={onSaveVersion} onDelete={onDeleteVersion} onHiding={onHiding} onUndo={onUndoHide} onShowAll={onShowAll} />}
       </section>
 
       <section>
