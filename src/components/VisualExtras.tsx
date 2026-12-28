@@ -5,8 +5,8 @@ import { CSS } from '@dnd-kit/utilities'
 import { ImagePlus, Sparkles } from 'lucide-react'
 import { analyzePicture, buildScheme, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
 import type { PaletteColor, SchemeMap, VisualPassport } from '../lib/visualAnalysis'
-import { QUALITY_NAMES, WHAT_IFS, findTaste, qualitiesFrom, renderHidden, renderWhatIf, transferLook } from '../lib/visualExtras'
-import type { Chosen, HiddenPart, Quality, Taste, VisualExtras, WhatIf } from '../lib/visualExtras'
+import { QUALITY_NAMES, WHAT_IFS, findTaste, likeness, qualitiesFrom, renderHidden, renderWhatIf, sampleSilhouette, transferLook } from '../lib/visualExtras'
+import type { Chosen, HiddenPart, IfChoice, Likeness, Quality, Taste, VisualExtras, WhatIf } from '../lib/visualExtras'
 import { RecipeFor } from './MixPanel'
 
 const percent = (value: number) => `${Math.round(value * 100)}%`
@@ -90,7 +90,9 @@ function Matters({ sort }: { sort: Partial<Record<WhatIf, Verdict>> }) {
  * The picture changed in one way each, small; a tap shows it large instead of the picture.
  * Each can be put into "Looks fine" or "Looks worse", with the buttons or by dragging.
  */
-export function WhatIfPreviews({ pictureKey, image, passport, active, onOpen }: { pictureKey: string; image: HTMLImageElement; passport: VisualPassport; active: WhatIf | null; onOpen: (kind: WhatIf) => void }) {
+export function WhatIfPreviews({ pictureKey, image, source, passport, chosen, onOpen }: { pictureKey: string; image: HTMLImageElement; source: string; passport: VisualPassport; chosen: IfChoice[]; onOpen: (kind: IfChoice) => void }) {
+  // The last change chosen is the one the buttons sort.
+  const active = [...chosen].reverse().find((entry): entry is WhatIf => entry !== 'original') ?? null
   const choices = WHAT_IFS.filter(({ key }) => key !== 'no-accents' || passport.accents.length > 0)
   const previews = useMemo(
     () => choices.map((choice) => ({ ...choice, url: renderWhatIf(image, choice.key, passport, 220).toDataURL('image/jpeg', 0.8) })),
@@ -119,7 +121,7 @@ export function WhatIfPreviews({ pictureKey, image, passport, active, onOpen }: 
 
   const tiles = (zone: Zone) => previews
     .filter(({ key }) => (sort[key] ?? 'list') === zone)
-    .map(({ key, label, url }) => <WhatIfTile key={key} id={key} label={label} url={url} active={active === key} onOpen={() => onOpen(key)} />)
+    .map(({ key, label, url }) => <WhatIfTile key={key} id={key} label={label} url={url} active={chosen.includes(key)} onOpen={() => onOpen(key)} />)
   const shown = WHAT_IFS.find(({ key }) => key === active)
   const shownZone: Zone | null = active ? sort[active] ?? 'list' : null
   const choice = (zone: Zone, label: string, style: string) => (
@@ -130,7 +132,14 @@ export function WhatIfPreviews({ pictureKey, image, passport, active, onOpen }: 
     <div className="rounded-lg border border-neutral-200 bg-white p-3">
       <DndContext sensors={sensors} onDragEnd={dropped}>
         <div>
-          <DropZone id="list" empty="All sorted.">{tiles('list')}</DropZone>
+          <DropZone id="list">{[
+            <button key="original" type="button" aria-pressed={chosen.includes('original')} onClick={() => onOpen('original')} title="Show the picture: original" className={`flex flex-col items-center gap-1 rounded-md p-0.5 ${chosen.includes('original') ? 'bg-emerald-50 ring-2 ring-emerald-700' : 'hover:bg-neutral-100'}`}>
+              <img src={source} alt="" className="pointer-events-none block aspect-[var(--tile)] w-full rounded object-cover" style={{ '--tile': `${image.naturalWidth} / ${image.naturalHeight}` } as React.CSSProperties} draggable={false} />
+              <span className="text-center text-[11px] font-semibold leading-tight text-neutral-700">Original</span>
+            </button>,
+            ...tiles('list'),
+          ]}</DropZone>
+          <p className="mt-1 text-xs text-neutral-500">Pick two to see them side by side.</p>
         </div>
         {shown && (
           <div className="mt-2 rounded-lg bg-neutral-50 p-2">
@@ -227,22 +236,30 @@ function EyePath({ source, extras }: { source: string; extras: VisualExtras }) {
   )
 }
 
-export function ExtraSections({ source, extras }: { source: string; extras: VisualExtras }) {
-  const { silhouette, edges, light } = extras
-  return (
-    <>
+/** One of the extra blocks: where the eye goes, the silhouette, or the edges. */
+export function ExtraSections({ source, extras, part }: { source: string; extras: VisualExtras; part: 'eye' | 'silhouette' | 'edges' }) {
+  const { silhouette, edges } = extras
+  if (part === 'eye') {
+    return (
       <section>
         <h2 className="mb-2 text-lg font-bold">Focus</h2>
-        <div className="grid gap-2 sm:grid-cols-2">
           <Card title="Where the eye goes" value={`${extras.eye.length} ${extras.eye.length === 1 ? 'stop' : 'stops'}`} note="First, second and third place that draws the eye">
             <EyePath source={source} extras={extras} />
           </Card>
+      </section>
+    )
+  }
+  if (part === 'silhouette') {
+    return (
+      <section>
+        <h2 className="mb-2 text-lg font-bold">Silhouette</h2>
           <Card title="Silhouette" value={silhouette.label} note={silhouette.note}>
             <img src={silhouette.url} alt="The main shapes of the picture as flat dark patches" className="mx-auto mt-2 block max-h-56 max-w-full rounded border border-neutral-200" draggable={false} />
           </Card>
-        </div>
       </section>
-
+    )
+  }
+  return (
       <section>
         <h2 className="mb-2 text-lg font-bold">Edges</h2>
         <Card title="Edges of the main shape" value={edges.label}>
@@ -258,31 +275,6 @@ export function ExtraSections({ source, extras }: { source: string; extras: Visu
           <p className="mt-1 text-xs text-neutral-500">Lost: the shape melts into the background there.</p>
         </Card>
       </section>
-
-      <section>
-        <h2 className="mb-2 text-lg font-bold">Light and shadow</h2>
-        <Card title="Colour of light and shadow" value={light.label.split(':')[0]} note={light.label.split(': ')[1]}>
-          <div className="mt-2 flex items-center gap-3">
-            {[['Light', light.light], ['Shadow', light.shadow]].map(([label, hex]) => (
-              <div key={label} className="flex items-center gap-2 text-sm">
-                <span className="h-9 w-9 rounded-md border border-black/10" style={{ background: hex }} />
-                <span><span className="block">{label}</span><span className="font-mono text-xs text-neutral-500">{hex}</span></span>
-              </div>
-            ))}
-            {light.from && (
-              <div className="ml-auto flex items-center gap-2 text-sm">
-                <svg viewBox="-12 -12 24 24" className="h-9 w-9" aria-hidden="true">
-                  <circle r={11} fill="#f5f5f5" stroke="#e5e5e5" />
-                  <line x1={light.from.x * 60} y1={light.from.y * 60} x2={0} y2={0} stroke="#f59e0b" strokeWidth={2.5} strokeLinecap="round" transform={`scale(${Math.min(1, 9 / Math.hypot(light.from.x * 60, light.from.y * 60))})`} />
-                  <circle cx={0} cy={0} r={3} fill="#171717" />
-                </svg>
-                <span>Light: {light.from.label.replace('From the ', 'from the ')}</span>
-              </div>
-            )}
-          </div>
-        </Card>
-      </section>
-    </>
   )
 }
 
@@ -302,10 +294,126 @@ function ownStore<T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => I
     }
   })
 }
+const readCandidates = (key: string) => ownStore<Blob[] | undefined>('readonly', (store) => store.get(`${key}:candidates`) as IDBRequest<Blob[] | undefined>)
+const saveCandidates = (key: string, files: Blob[]) => ownStore('readwrite', (store) => store.put(files, `${key}:candidates`))
+
+function loadImage(file: Blob) {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image()
+    image.onload = () => resolve(image)
+    image.onerror = reject
+    image.src = URL.createObjectURL(file)
+  })
+}
+
+/**
+ * Reference photos measured against the sample: which is closest in silhouette, colours, light,
+ * composition and accents. What the What if sorting says the sample needs counts double.
+ */
+export function ClosestSection({ pictureKey, image, passport, onUse }: { pictureKey: string; image: HTMLImageElement; passport: VisualPassport; onUse: (file: Blob) => void }) {
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [files, setFiles] = useState<Blob[] | null>(null)
+  const [scores, setScores] = useState<{ file: Blob; url: string; score: Likeness }[]>([])
+  const [working, setWorking] = useState(false)
+  const sampleShape = useMemo(() => sampleSilhouette(image), [image])
+
+  useEffect(() => {
+    let active = true
+    readCandidates(pictureKey).then((saved) => { if (active) setFiles(saved ?? []) }).catch(() => { if (active) setFiles([]) })
+    return () => { active = false }
+  }, [pictureKey])
+
+  useEffect(() => {
+    if (!files) return
+    let active = true
+    void (async () => {
+      setWorking(true)
+      const { matters } = qualitiesFrom(readSort(pictureKey))
+      const next: { file: Blob; url: string; score: Likeness }[] = []
+      for (const file of files) {
+        try {
+          const candidate = await loadImage(file)
+          if (!active) return
+          next.push({ file, url: candidate.src, score: likeness(image, passport, candidate, matters) })
+        } catch (cause) {
+          console.error('Could not measure a reference photo', cause)
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 0))
+      }
+      if (!active) return
+      setScores(next.sort((p, q) => q.score.total - p.score.total))
+      setWorking(false)
+    })()
+    return () => { active = false }
+  }, [files, image, passport, pictureKey])
+
+  function add(event: React.ChangeEvent<HTMLInputElement>) {
+    const added = [...(event.target.files ?? [])]
+    event.target.value = ''
+    if (!added.length) return
+    const next = [...(files ?? []), ...added]
+    setFiles(next)
+    void saveCandidates(pictureKey, next).catch((cause) => console.error('Could not keep the reference photos', cause))
+  }
+
+  function remove(file: Blob) {
+    const next = (files ?? []).filter((entry) => entry !== file)
+    setFiles(next)
+    void saveCandidates(pictureKey, next).catch((cause) => console.error('Could not keep the reference photos', cause))
+  }
+
+  return (
+    <section>
+      <h2 className="mb-2 text-lg font-bold">Which is closest</h2>
+      <div className="rounded-lg border border-neutral-200 bg-white p-3">
+        <p className="text-xs text-neutral-500">Add photos to choose from: they are put in order of how close they are to this picture, the silhouette first.</p>
+        <button type="button" onClick={() => fileRef.current?.click()} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-3 py-2.5 font-semibold text-white hover:bg-emerald-800">
+          <ImagePlus size={18} /> Add photos
+        </button>
+        <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={add} />
+        {working && <p className="mt-2 text-sm text-neutral-500">Comparing…</p>}
+        {scores.length > 0 && (
+          <ul className="mt-3 space-y-2">
+            {scores.map(({ file, url, score }, n) => (
+              <li key={url} className={`rounded-lg border p-2 ${n === 0 ? 'border-emerald-600 bg-emerald-50/50' : 'border-neutral-200'}`}>
+                <div className="flex gap-2">
+                  <img src={url} alt="" className="h-24 w-20 shrink-0 rounded object-cover" draggable={false} />
+                  <div className="flex shrink-0 flex-col gap-1">
+                    <img src={score.silhouette} alt="Its silhouette" className="h-11 w-9 rounded border border-neutral-200 object-contain" draggable={false} />
+                    <img src={sampleShape} alt="The sample's silhouette" title="This picture's silhouette" className="h-11 w-9 rounded border border-neutral-200 object-contain opacity-60" draggable={false} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-semibold">{n === 0 ? 'Closest' : `#${n + 1}`}</span>
+                      <span className="text-sm font-semibold">{percent(score.total)}</span>
+                    </div>
+                    <ul className="mt-1 space-y-0.5">
+                      {score.parts.map((part) => (
+                        <li key={part.key} className="flex items-center gap-1.5 text-[11px] text-neutral-600">
+                          <span className="w-20 shrink-0">{part.label}</span>
+                          <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-neutral-200"><span className="block h-full bg-emerald-600" style={{ width: percent(part.value) }} /></span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+                <div className="mt-2 flex gap-2">
+                  <button type="button" onClick={() => onUse(file)} className="flex-1 rounded-lg border border-emerald-700 px-3 py-1.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">Use on my picture</button>
+                  <button type="button" onClick={() => remove(file)} className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-semibold text-neutral-600 hover:border-neutral-400">Remove</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  )
+}
+
 const readOwn = (key: string) => ownStore<Blob | undefined>('readonly', (store) => store.get(key) as IDBRequest<Blob | undefined>)
 const saveOwn = (key: string, file: Blob) => ownStore('readwrite', (store) => store.put(file, key))
 
-export function TransferSection({ pictureKey, image, passport, colors, onAddPaints }: { pictureKey: string; image: HTMLImageElement; passport: VisualPassport; colors: PaletteColor[]; onAddPaints: () => void }) {
+export function TransferSection({ pictureKey, image, passport, colors, incoming, onAddPaints }: { incoming?: Blob | null; pictureKey: string; image: HTMLImageElement; passport: VisualPassport; colors: PaletteColor[]; onAddPaints: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [result, setResult] = useState<{ url: string; scheme: SchemeMap; bySilhouette: boolean; matters: Set<Quality>; free: Set<Quality> } | null>(null)
   const [working, setWorking] = useState(false)
@@ -320,6 +428,14 @@ export function TransferSection({ pictureKey, image, passport, colors, onAddPain
     return () => { active = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pictureKey])
+
+  // A picture chosen in "Which is closest" comes here to be used.
+  useEffect(() => {
+    if (!incoming) return
+    void saveOwn(pictureKey, incoming).catch((cause) => console.error('Could not keep your picture', cause))
+    show(incoming)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incoming])
 
   function open(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
@@ -361,7 +477,7 @@ export function TransferSection({ pictureKey, image, passport, colors, onAddPain
   }
 
   return (
-    <section>
+    <section id="use-on-my-picture" className="scroll-mt-28">
       <h2 className="mb-2 text-lg font-bold">Use on my picture</h2>
       <div className="rounded-lg border border-neutral-200 bg-white p-3">
         <p className="text-xs text-neutral-500">Open your own photo or sketch: it takes the colours, tones and accents of this picture, and you get its scheme with recipes.</p>
@@ -386,12 +502,7 @@ export function TransferSection({ pictureKey, image, passport, colors, onAddPain
               : 'No clear main shape was found, so the whole picture took the colours and tones of this one.'}
           </p>
         )}
-        {result && (result.matters.size > 0 || result.free.size > 0) && (
-          <p className="mt-1 text-sm text-neutral-700">
-            {result.matters.size > 0 && <>Copied closely: {listOf(result.matters)}. </>}
-            {result.free.size > 0 && <>Closer to your picture: {listOf(result.free)}.</>}
-          </p>
-        )}
+
         {result && picked !== null && colors[picked] && <div className="mt-2"><RecipeFor key={colors[picked].hex} hex={colors[picked].hex} onAddPaints={onAddPaints} /></div>}
         {result && picked === null && <p className="mt-2 text-xs text-neutral-500">Tap the scheme to see a colour and how to mix it.</p>}
       </div>

@@ -1,8 +1,10 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Copy, FolderOpen, Sparkles, Trash2 } from 'lucide-react'
 import { WHAT_IFS, analyzeExtras, readSavedVersions, renderHidden, renderWhatIf, savedVersionsKey } from '../lib/visualExtras'
-import type { Chosen, HiddenPart, VisualExtras, WhatIf } from '../lib/visualExtras'
-import { ExtraSections, HideParts, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
+import type { Chosen, HiddenPart, IfChoice, VisualExtras, WhatIf } from '../lib/visualExtras'
+import { ClosestSection, ExtraSections, HideParts, TastePanel, TransferSection, WhatIfPreviews } from './VisualExtras'
+import { SortableBlocks } from './SortableBlocks'
+import type { Block } from './SortableBlocks'
 import { getPictureUrl, getThumbnailUrl } from '../lib/storage'
 import { analyzePicture, buildScheme, renderMono, schemeColorAt, schemeHighlight } from '../lib/visualAnalysis'
 import type { SchemeMap } from '../lib/visualAnalysis'
@@ -201,10 +203,12 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
   const [picked, setPicked] = useState<number | null>(null)
   const [extras, setExtras] = useState<VisualExtras | null>(null)
   // The picture changed in one way, to see what that part does; off when null.
-  const [whatIf, setWhatIf] = useState<WhatIf | null>(null)
+  // Up to two changed pictures, or the original, chosen to see side by side.
+  const [chosenIfs, setChosenIfs] = useState<IfChoice[]>([])
+  const setWhatIf = (value: null) => { if (value === null) setChosenIfs([]) }
   // The last changed picture made, with which change it shows.
-  const [whatIfShown, setWhatIfShown] = useState<{ kind: WhatIf; url: string } | null>(null)
-  const whatIfUrl = whatIf ? whatIfShown?.url ?? null : null
+  // Changed pictures already made, kept while this picture is open.
+  const [ifUrls, setIfUrls] = useState<Partial<Record<WhatIf, string>>>({})
   // Taps hide parts of the picture, to see what it does without them.
   const [hiding, setHiding] = useState(false)
   const [hiddenParts, setHiddenParts] = useState<HiddenPart[]>([])
@@ -345,15 +349,27 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
 
   // The changed picture replaces the one shown only once it is ready, so nothing jumps meanwhile.
   useEffect(() => {
-    if (!image || !passport || !whatIf) return
+    if (!image || !passport) return
+    const missing = chosenIfs.filter((entry): entry is WhatIf => entry !== 'original' && !ifUrls[entry])
+    if (!missing.length) return
     let active = true
-    renderWhatIf(image, whatIf, passport).toBlob((blob) => {
-      if (!active || !blob) return
-      const created = URL.createObjectURL(blob)
-      setWhatIfShown((old) => { if (old) URL.revokeObjectURL(old.url); return { kind: whatIf, url: created } })
-    })
+    for (const kind of missing) {
+      renderWhatIf(image, kind, passport).toBlob((blob) => {
+        if (!active || !blob) return
+        const created = URL.createObjectURL(blob)
+        setIfUrls((current) => ({ ...current, [kind]: created }))
+      })
+    }
     return () => { active = false }
-  }, [image, passport, whatIf])
+  }, [image, passport, chosenIfs, ifUrls])
+
+  // What is seen side by side: two chosen, or the original next to one change.
+  const ifViews = (() => {
+    const views = chosenIfs.map((entry) => entry === 'original'
+      ? { key: 'original', label: 'Original', url: source, waiting: false }
+      : { key: entry, label: WHAT_IFS.find((item) => item.key === entry)?.label ?? entry, url: ifUrls[entry] ?? source, waiting: !ifUrls[entry] })
+    return views.length === 1 && chosenIfs[0] !== 'original' ? [{ key: 'original', label: 'Original', url: source, waiting: false }, ...views] : views
+  })()
 
 
   useEffect(() => {
@@ -368,7 +384,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
   }, [image, scheme, hiddenParts])
 
 
-  const shown = whatIf && whatIfUrl ? whatIfUrl : showMono && mono ? mono : source
+  const shown = showMono && mono ? mono : source
 
   // A tap on an empty place, away from the pictures and the controls, lets go of the chosen colour.
   function letGo(event: React.MouseEvent) {
@@ -404,10 +420,11 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
           {!image && !failed && <div className="py-16"><CatLoader /></div>}
           {image && shown && (() => {
             // With a "what if" chosen, the picture as it is and the changed one side by side.
-            const versionsShown = chosenViews.length > 1 && whatIf === null
-            const hidingShown = !versionsShown && hiddenParts.length > 0 && hiddenUrl !== null && whatIf === null
-            const compare = versionsShown || hidingShown || (whatIf !== null && whatIfUrl !== null)
-            const one = (src: string, label?: string) => (
+            const ifsShown = ifViews.length === 2
+            const versionsShown = !ifsShown && chosenViews.length > 1
+            const hidingShown = !ifsShown && !versionsShown && hiddenParts.length > 0 && hiddenUrl !== null
+            const compare = ifsShown || versionsShown || hidingShown
+            const one = (src: string, label?: string, waiting = false) => (
               <figure className="m-0 min-w-0">
                 {/* The name above the picture, so it does not change how the picture looks. */}
                 {label && <figcaption className="mb-1 text-xs font-semibold text-neutral-700">{label}</figcaption>}
@@ -422,7 +439,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
                   src={src}
                   alt={label ? `Picture: ${label.toLowerCase()}` : 'Picture being broken down'}
                   draggable={false}
-                  style={{ filter: squint ? 'blur(4px)' : undefined }}
+                  style={{ filter: squint ? 'blur(4px)' : undefined, opacity: waiting ? 0.45 : undefined }}
                   onClick={pick}
                   title={pickable ? 'Tap a place to see its colour and how to mix it' : undefined}
                   className={`block h-auto w-full rounded-md ${pickable || hiding ? 'cursor-crosshair' : ''}`}
@@ -445,12 +462,14 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
                   : 'w-[min(100%,calc(52vh*var(--ratio)))] lg:w-[min(100%,calc((100dvh-11rem)*var(--ratio)))]'}
                 style={{ '--ratio': image.naturalWidth / image.naturalHeight } as React.CSSProperties}
               >
-                {versionsShown ? (
+                {ifsShown ? (
+                  <>{ifViews.map((view) => <Fragment key={view.key}>{one(view.url!, view.label, view.waiting)}</Fragment>)}</>
+                ) : versionsShown ? (
                   <>{chosenViews.map((view) => <Fragment key={view.label}>{one(view.url, view.label)}</Fragment>)}</>
                 ) : compare ? (
                   <>
                     {one(showMono && mono ? mono : source!, 'Original')}
-                    {hidingShown ? one(hiddenUrl!, 'Parts hidden') : one(whatIfUrl!, WHAT_IFS.find((entry) => entry.key === whatIfShown?.kind)?.label)}
+                    {one(hiddenUrl!, 'Parts hidden')}
                   </>
                 ) : one(shown)}
               </div>
@@ -481,7 +500,7 @@ function VisualBreakdown({ pictureKey, url, onBack, onDelete }: { pictureKey: st
               </button>
             ))}
           </div>
-          {panel === 'passport' && (passport ? <PassportTable pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} whatIf={whatIf} onWhatIf={(kind) => { setTones(undefined); setChosenVersions([]); setWhatIf((current) => (current === kind ? null : kind)) }} hiding={hiding} hiddenParts={hiddenParts} savedVersions={savedVersions} chosenVersions={chosenVersions} onToggleVersion={toggleVersion} onSaveVersion={() => { keepVersions([...savedVersions, hiddenParts]); setHiddenParts([]) }} onDeleteVersion={(n) => { keepVersions(savedVersions.filter((_, m) => m !== n)); setChosenVersions([]) }} onHiding={() => { setWhatIf(null); setPicked(null); setHiding((value) => !value) }} onUndoHide={() => setHiddenParts((current) => current.slice(0, -1))} onShowAll={() => setHiddenParts([])} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
+          {panel === 'passport' && (passport ? <PassportTable pictureKey={pictureKey} passport={passport} source={source!} image={image!} scheme={scheme} highlight={highlight} tones={tones} squint={squint} onTones={(value) => { setWhatIf(null); setTones((current) => (current === value ? undefined : value)) }} extras={extras} chosenIfs={chosenIfs} onWhatIf={(kind) => { setTones(undefined); setChosenVersions([]); setChosenIfs((current) => (current.includes(kind) ? current.filter((entry) => entry !== kind) : [...current, kind].slice(-2))) }} hiding={hiding} hiddenParts={hiddenParts} savedVersions={savedVersions} chosenVersions={chosenVersions} onToggleVersion={toggleVersion} onSaveVersion={() => { keepVersions([...savedVersions, hiddenParts]); setHiddenParts([]) }} onDeleteVersion={(n) => { keepVersions(savedVersions.filter((_, m) => m !== n)); setChosenVersions([]) }} onHiding={() => { setWhatIf(null); setPicked(null); setHiding((value) => !value) }} onUndoHide={() => setHiddenParts((current) => current.slice(0, -1))} onShowAll={() => setHiddenParts([])} onSquint={() => setSquint((value) => !value)} grids={grids} onOpenGrid={toggleGrid} pickedHex={picked !== null ? pickColors[picked]?.hex : undefined} onPick={(hex) => { setPicked(hex ? pickColors.findIndex((color) => color.hex === hex) : null) }} onAddPaints={() => setPanel('paints')} /> : image && <p className="text-neutral-600">Measuring…</p>)}
           {panel === 'paints' && <MixPanel />}
         </div>
       </div>
@@ -834,9 +853,11 @@ function GridPreviews({ source, passport, active, onOpen }: { source: string; pa
   )
 }
 
-function PassportTable({ pictureKey, hiding, hiddenParts, savedVersions, chosenVersions, onToggleVersion, onSaveVersion, onDeleteVersion, onHiding, onUndoHide, onShowAll, passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, whatIf, onWhatIf }: { pictureKey: string; hiding: boolean; hiddenParts: HiddenPart[]; savedVersions: HiddenPart[][]; chosenVersions: Chosen[]; onToggleVersion: (key: Chosen) => void; onSaveVersion: () => void; onDeleteVersion: (n: number) => void; onHiding: () => void; onUndoHide: () => void; onShowAll: () => void; extras: VisualExtras | null; whatIf: WhatIf | null; onWhatIf: (kind: WhatIf) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
+function PassportTable({ pictureKey, hiding, hiddenParts, savedVersions, chosenVersions, onToggleVersion, onSaveVersion, onDeleteVersion, onHiding, onUndoHide, onShowAll, passport, source, image, scheme, highlight, grids, tones, squint, onTones, onSquint, onOpenGrid, pickedHex, onPick, onAddPaints, extras, chosenIfs, onWhatIf }: { pictureKey: string; hiding: boolean; hiddenParts: HiddenPart[]; savedVersions: HiddenPart[][]; chosenVersions: Chosen[]; onToggleVersion: (key: Chosen) => void; onSaveVersion: () => void; onDeleteVersion: (n: number) => void; onHiding: () => void; onUndoHide: () => void; onShowAll: () => void; extras: VisualExtras | null; chosenIfs: IfChoice[]; onWhatIf: (kind: IfChoice) => void; passport: VisualPassport; source: string; image: HTMLImageElement; scheme: SchemeMap | null; highlight: string | null; grids: Set<Grid>; tones: number | null | undefined; squint: boolean; onTones: (tones: number | null) => void; onSquint: () => void; onOpenGrid: (grid: Grid) => void; pickedHex?: string; onPick: (hex: string | null) => void; onAddPaints: () => void }) {
   const [copied, setCopied] = useState<string | null>(null)
   const [recipesOpen, setRecipesOpen] = useState(false)
+  // A reference photo chosen in "Which is closest", to put this picture's look on.
+  const [incoming, setIncoming] = useState<Blob | null>(null)
   const { palette, accents, temperature, symmetry, lines, rhythm } = passport
   // The large areas first, then the accents: small but striking colours.
   const colors = [...palette.map((color) => ({ color, accent: false })), ...accents.map((color) => ({ color, accent: true }))]
@@ -849,149 +870,167 @@ function PassportTable({ pictureKey, hiding, hiddenParts, savedVersions, chosenV
     })
   }
 
+  const blocks: Block[] = [
+    { key: 'palette', title: 'Palette', node: (
+        <section>
+          <h2 className="mb-2 text-lg font-bold">Palette</h2>
+          <div className="flex h-12 gap-[2px] overflow-hidden rounded-lg">
+            {colors.map(({ color, accent }) => (
+              <span
+                key={color.hex}
+                title={`${color.hex} · ${shareText(color.share)}${accent ? ' · accent' : ''}`}
+                // Accents take little space in the picture, so they get a narrow band that can still be seen.
+                style={{ background: color.hex, flexGrow: accent ? 0 : color.share, flexBasis: accent ? 14 : 0 }}
+              />
+            ))}
+          </div>
+          <ul className="mt-2 grid grid-cols-2 gap-1.5 text-sm sm:grid-cols-3">
+            {colors.map(({ color, accent }) => (
+              <li key={color.hex}>
+                <ColorButton color={color} accent={accent} picked={pickedHex === color.hex} copied={copied === color.hex} onCopy={() => { copy(color.hex); onPick(pickedHex === color.hex ? null : color.hex) }} />
+              </li>
+            ))}
+          </ul>
+          <h3 className="mt-3 font-semibold">Scheme</h3>
+          {scheme && <SchemePicker scheme={scheme} highlight={highlight} colors={[...palette, ...accents]} pickedHex={pickedHex} showRecipe onPick={onPick} onAddPaints={onAddPaints} />}
+          <details className="group mt-3 rounded-lg border border-neutral-200 bg-white" onToggle={(event) => setRecipesOpen(event.currentTarget.open)}>
+            <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2.5 font-semibold">
+              Mixing recipes
+              <span className="text-sm font-normal text-neutral-500 group-open:hidden">Show</span>
+              <span className="hidden text-sm font-normal text-neutral-500 group-open:inline">Hide</span>
+            </summary>
+            <div className="border-t border-neutral-200 p-3">
+              {recipesOpen && <RecipeList colors={[...palette, ...accents]} onAddPaints={onAddPaints} />}
+            </div>
+          </details>
+        </section>
+    ) },
+    { key: 'what-if', title: 'What if', node: (
+        <section>
+          <h2 className="mb-2 text-lg font-bold">What if</h2>
+          <WhatIfPreviews pictureKey={pictureKey} image={image} source={source} passport={passport} chosen={chosenIfs} onOpen={onWhatIf} />
+          {scheme && <HideParts source={source} image={image} scheme={scheme} hiding={hiding} parts={hiddenParts} saved={savedVersions} chosen={chosenVersions} onToggle={onToggleVersion} onSave={onSaveVersion} onDelete={onDeleteVersion} onHiding={onHiding} onUndo={onUndoHide} onShowAll={onShowAll} />}
+        </section>
+    ) },
+    { key: 'colour', title: 'Colour', node: (
+        <section>
+          <h2 className="mb-2 text-lg font-bold">Colour</h2>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Card title="Harmony" value={passport.harmony.split(':')[0]} note={passport.harmony.split(': ')[1]}>
+              <ColorWheel colors={colors} />
+            </Card>
+            <div className="grid gap-2">
+              <Card title="Temperature" value={temperature.label}>
+                <Scale value={temperature.label === 'Neutral' ? 0.5 : temperature.warm} gradient="linear-gradient(90deg,#4a7bd0,#d4d4d4,#e8833a)" left="Cool" right="Warm" />
+              </Card>
+              <Card title="Saturation" value={passport.saturation.label}>
+                <Scale value={passport.saturation.value / 50} gradient={`linear-gradient(90deg,#9a9a9a,${vivid})`} left="Muted" right="Vivid" />
+              </Card>
+            </div>
+          </div>
+        </section>
+    ) },
+    { key: 'tone', title: 'Tone', node: (
+        <section>
+          <h2 className="mb-2 text-lg font-bold">Tone</h2>
+          <Card title="Lightness" value={`${passport.brightness.label} · ${passport.contrast.label.toLowerCase()} contrast`}>
+            <ToneHistogram histogram={passport.histogram} />
+            <TonePreviews image={image} active={tones} squint={squint} onOpen={onTones} onSquint={onSquint} />
+            <div className="mt-3 flex items-center justify-between gap-3 text-sm">
+              <span className="text-neutral-600">Lightest and darkest</span>
+              <span className="flex gap-1.5">
+                {[passport.extremes.lightest, passport.extremes.darkest].map((hex) => (
+                  <button key={hex} type="button" title={`Copy ${hex}`} onClick={() => copy(hex)} className="flex items-center gap-1.5 rounded-md border border-neutral-200 py-1 pl-1 pr-2 font-mono text-xs hover:border-neutral-400">
+                    <span className="h-5 w-5 rounded border border-black/10" style={{ background: hex }} />{copied === hex ? 'Copied' : hex}
+                  </button>
+                ))}
+              </span>
+            </div>
+          </Card>
+        </section>
+    ) },
+    { key: 'composition', title: 'Composition', node: (
+        <section>
+          <h2 className="mb-2 text-lg font-bold">Composition</h2>
+          <div className="mb-2 rounded-lg border border-neutral-200 bg-white p-3">
+            <span className="text-sm text-neutral-600">Grids</span>
+            <GridPreviews source={source} passport={passport} active={grids} onOpen={onOpenGrid} />
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Card title="Visual weight" value={passport.weightCenter.label} note={`Empty space ${percent(passport.emptySpace)}, shaded`}>
+              <CompositionMap source={source} passport={passport} />
+            </Card>
+            <Card title="Detail" value={passport.detail.label} note="Edges of the picture">
+              <img src={passport.edgeMap} alt="" className="mx-auto mt-2 block max-h-44 max-w-full rounded" draggable={false} />
+            </Card>
+          </div>
+        </section>
+    ) },
+    ...(extras ? [{ key: 'eye', title: 'Focus', node: <ExtraSections source={source} extras={extras} part="eye" /> }] : []),
+    ...(extras ? [{ key: 'silhouette', title: 'Silhouette', node: <ExtraSections source={source} extras={extras} part="silhouette" /> }] : []),
+    ...(extras ? [{ key: 'edges', title: 'Edges', node: <ExtraSections source={source} extras={extras} part="edges" /> }] : []),
+    { key: 'symmetry', title: 'Symmetry', node: (
+        <section>
+          <h2 className="mb-2 text-lg font-bold">Symmetry</h2>
+          <div className="rounded-lg border border-neutral-200 bg-white p-3">
+            <p className="mb-2 text-xs text-neutral-500">The picture with its mirror image over it: the sharper it looks, the more symmetrical.</p>
+            <div className="grid grid-cols-2 gap-3">
+              <MirrorView source={source} value={symmetry.leftRight} axis="left-right" />
+              <MirrorView source={source} value={symmetry.topBottom} axis="top-bottom" />
+            </div>
+          </div>
+        </section>
+    ) },
+    { key: 'lines', title: 'Lines and rhythm', node: (
+        <section>
+          <h2 className="mb-2 text-lg font-bold">Lines and rhythm</h2>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Card title="Direction" value={lines.label} note="Lines of the picture by direction">
+              <LineMap passport={passport} />
+            </Card>
+            <Card
+              title="Repeated elements"
+              value={passport.repeated.length ? `${passport.repeated.reduce((sum, group) => sum + group.count, 0)} shapes` : 'None found'}
+              note="Shapes of one colour and a similar size"
+            >
+              {passport.repeated.length > 0 && (
+                <>
+                  <RepeatedMap source={source} repeated={passport.repeated} />
+                  <ul className="mt-2 space-y-1 text-sm">
+                    {passport.repeated.map((group, g) => (
+                      <li key={group.hex + g} className="flex items-center gap-2">
+                        <span className="h-3.5 w-3.5 shrink-0 rounded-sm border-2" style={{ borderColor: MARK_COLORS[g] }} />
+                        <span className="h-4 w-4 shrink-0 rounded border border-black/10" style={{ background: group.hex }} />
+                        <span>{group.count} × {group.size} shapes</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </Card>
+            <Card title="Regular rhythm" value={rhythm.direction || !rhythm.local ? rhythm.label : 'In one part'} note={rhythm.direction ? `Repeats at equal steps, ${rhythm.direction === 'across' ? 'left to right' : 'top to bottom'}` : 'Repeats at equal steps, like stripes or columns'}>
+              {rhythm.direction ? <RhythmLine rhythm={rhythm} /> : rhythm.local && (
+                <>
+                  <p className="mt-2 text-sm">In one part: about {rhythm.local.repeats} repeats {rhythm.local.direction === 'down' ? 'top to bottom' : 'across'}</p>
+                  <LocalRhythm source={source} local={rhythm.local} />
+                </>
+              )}
+            </Card>
+          </div>
+        </section>
+    ) },
+    { key: 'closest', title: 'Which is closest', node: (
+        <ClosestSection pictureKey={pictureKey} image={image} passport={passport} onUse={(file) => { setIncoming(file); window.setTimeout(() => document.getElementById('use-on-my-picture')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50) }} />
+    ) },
+    { key: 'transfer', title: 'Use on my picture', node: (
+        <TransferSection incoming={incoming} pictureKey={pictureKey} image={image} passport={passport} colors={[...palette, ...accents]} onAddPaints={onAddPaints} />
+    ) },
+  ]
+
   return (
-    <div className="space-y-5">
-      <section>
-        <h2 className="mb-2 text-lg font-bold">Palette</h2>
-        <div className="flex h-12 gap-[2px] overflow-hidden rounded-lg">
-          {colors.map(({ color, accent }) => (
-            <span
-              key={color.hex}
-              title={`${color.hex} · ${shareText(color.share)}${accent ? ' · accent' : ''}`}
-              // Accents take little space in the picture, so they get a narrow band that can still be seen.
-              style={{ background: color.hex, flexGrow: accent ? 0 : color.share, flexBasis: accent ? 14 : 0 }}
-            />
-          ))}
-        </div>
-        <ul className="mt-2 grid grid-cols-2 gap-1.5 text-sm sm:grid-cols-3">
-          {colors.map(({ color, accent }) => (
-            <li key={color.hex}>
-              <ColorButton color={color} accent={accent} picked={pickedHex === color.hex} copied={copied === color.hex} onCopy={() => { copy(color.hex); onPick(pickedHex === color.hex ? null : color.hex) }} />
-            </li>
-          ))}
-        </ul>
-        <h3 className="mt-3 font-semibold">Scheme</h3>
-        {scheme && <SchemePicker scheme={scheme} highlight={highlight} colors={[...palette, ...accents]} pickedHex={pickedHex} showRecipe onPick={onPick} onAddPaints={onAddPaints} />}
-        <details className="group mt-3 rounded-lg border border-neutral-200 bg-white" onToggle={(event) => setRecipesOpen(event.currentTarget.open)}>
-          <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2.5 font-semibold">
-            Mixing recipes
-            <span className="text-sm font-normal text-neutral-500 group-open:hidden">Show</span>
-            <span className="hidden text-sm font-normal text-neutral-500 group-open:inline">Hide</span>
-          </summary>
-          <div className="border-t border-neutral-200 p-3">
-            {recipesOpen && <RecipeList colors={[...palette, ...accents]} onAddPaints={onAddPaints} />}
-          </div>
-        </details>
-      </section>
-
-      <section>
-        <h2 className="mb-2 text-lg font-bold">What if</h2>
-        <WhatIfPreviews pictureKey={pictureKey} image={image} passport={passport} active={whatIf} onOpen={onWhatIf} />
-        {scheme && <HideParts source={source} image={image} scheme={scheme} hiding={hiding} parts={hiddenParts} saved={savedVersions} chosen={chosenVersions} onToggle={onToggleVersion} onSave={onSaveVersion} onDelete={onDeleteVersion} onHiding={onHiding} onUndo={onUndoHide} onShowAll={onShowAll} />}
-      </section>
-
-      <section>
-        <h2 className="mb-2 text-lg font-bold">Colour</h2>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Card title="Harmony" value={passport.harmony.split(':')[0]} note={passport.harmony.split(': ')[1]}>
-            <ColorWheel colors={colors} />
-          </Card>
-          <div className="grid gap-2">
-            <Card title="Temperature" value={temperature.label}>
-              <Scale value={temperature.label === 'Neutral' ? 0.5 : temperature.warm} gradient="linear-gradient(90deg,#4a7bd0,#d4d4d4,#e8833a)" left="Cool" right="Warm" />
-            </Card>
-            <Card title="Saturation" value={passport.saturation.label}>
-              <Scale value={passport.saturation.value / 50} gradient={`linear-gradient(90deg,#9a9a9a,${vivid})`} left="Muted" right="Vivid" />
-            </Card>
-          </div>
-        </div>
-      </section>
-
-      <section>
-        <h2 className="mb-2 text-lg font-bold">Tone</h2>
-        <Card title="Lightness" value={`${passport.brightness.label} · ${passport.contrast.label.toLowerCase()} contrast`}>
-          <ToneHistogram histogram={passport.histogram} />
-          <TonePreviews image={image} active={tones} squint={squint} onOpen={onTones} onSquint={onSquint} />
-          <div className="mt-3 flex items-center justify-between gap-3 text-sm">
-            <span className="text-neutral-600">Lightest and darkest</span>
-            <span className="flex gap-1.5">
-              {[passport.extremes.lightest, passport.extremes.darkest].map((hex) => (
-                <button key={hex} type="button" title={`Copy ${hex}`} onClick={() => copy(hex)} className="flex items-center gap-1.5 rounded-md border border-neutral-200 py-1 pl-1 pr-2 font-mono text-xs hover:border-neutral-400">
-                  <span className="h-5 w-5 rounded border border-black/10" style={{ background: hex }} />{copied === hex ? 'Copied' : hex}
-                </button>
-              ))}
-            </span>
-          </div>
-        </Card>
-      </section>
-
-      <section>
-        <h2 className="mb-2 text-lg font-bold">Composition</h2>
-        <div className="mb-2 rounded-lg border border-neutral-200 bg-white p-3">
-          <span className="text-sm text-neutral-600">Grids</span>
-          <GridPreviews source={source} passport={passport} active={grids} onOpen={onOpenGrid} />
-        </div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Card title="Visual weight" value={passport.weightCenter.label} note={`Empty space ${percent(passport.emptySpace)}, shaded`}>
-            <CompositionMap source={source} passport={passport} />
-          </Card>
-          <Card title="Detail" value={passport.detail.label} note="Edges of the picture">
-            <img src={passport.edgeMap} alt="" className="mx-auto mt-2 block max-h-44 max-w-full rounded" draggable={false} />
-          </Card>
-        </div>
-      </section>
-
-      {extras ? <ExtraSections source={source} extras={extras} /> : <p className="text-sm text-neutral-500">Measuring focus, edges and light…</p>}
-
-      <section>
-        <h2 className="mb-2 text-lg font-bold">Symmetry</h2>
-        <div className="rounded-lg border border-neutral-200 bg-white p-3">
-          <p className="mb-2 text-xs text-neutral-500">The picture with its mirror image over it: the sharper it looks, the more symmetrical.</p>
-          <div className="grid grid-cols-2 gap-3">
-            <MirrorView source={source} value={symmetry.leftRight} axis="left-right" />
-            <MirrorView source={source} value={symmetry.topBottom} axis="top-bottom" />
-          </div>
-        </div>
-      </section>
-
-      <section>
-        <h2 className="mb-2 text-lg font-bold">Lines and rhythm</h2>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Card title="Direction" value={lines.label} note="Lines of the picture by direction">
-            <LineMap passport={passport} />
-          </Card>
-          <Card
-            title="Repeated elements"
-            value={passport.repeated.length ? `${passport.repeated.reduce((sum, group) => sum + group.count, 0)} shapes` : 'None found'}
-            note="Shapes of one colour and a similar size"
-          >
-            {passport.repeated.length > 0 && (
-              <>
-                <RepeatedMap source={source} repeated={passport.repeated} />
-                <ul className="mt-2 space-y-1 text-sm">
-                  {passport.repeated.map((group, g) => (
-                    <li key={group.hex + g} className="flex items-center gap-2">
-                      <span className="h-3.5 w-3.5 shrink-0 rounded-sm border-2" style={{ borderColor: MARK_COLORS[g] }} />
-                      <span className="h-4 w-4 shrink-0 rounded border border-black/10" style={{ background: group.hex }} />
-                      <span>{group.count} × {group.size} shapes</span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </Card>
-          <Card title="Regular rhythm" value={rhythm.direction || !rhythm.local ? rhythm.label : 'In one part'} note={rhythm.direction ? `Repeats at equal steps, ${rhythm.direction === 'across' ? 'left to right' : 'top to bottom'}` : 'Repeats at equal steps, like stripes or columns'}>
-            {rhythm.direction ? <RhythmLine rhythm={rhythm} /> : rhythm.local && (
-              <>
-                <p className="mt-2 text-sm">In one part: about {rhythm.local.repeats} repeats {rhythm.local.direction === 'down' ? 'top to bottom' : 'across'}</p>
-                <LocalRhythm source={source} local={rhythm.local} />
-              </>
-            )}
-          </Card>
-        </div>
-      </section>
-
-      <TransferSection pictureKey={pictureKey} image={image} passport={passport} colors={[...palette, ...accents]} onAddPaints={onAddPaints} />
-    </div>
+    <>
+      <SortableBlocks blocks={blocks} />
+      {!extras && <p className="mt-5 text-sm text-neutral-500">Measuring focus, silhouette and edges…</p>}
+    </>
   )
 }

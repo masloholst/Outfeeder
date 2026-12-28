@@ -2,8 +2,8 @@
 // "what if" changes, a taste profile over many pictures, and the look of one picture put on another.
 // All of it is plain measuring in the browser, without AI.
 
-import { drawSmall, toHex, toLab } from './visualAnalysis'
-import type { VisualPassport } from './visualAnalysis'
+import { analyzePicture, drawSmall, toHex, toLab } from './visualAnalysis'
+import type { PaletteColor, VisualPassport } from './visualAnalysis'
 
 const SIDE = 200
 
@@ -672,6 +672,9 @@ export const WHAT_IFS: { key: WhatIf; label: string; note: string }[] = [
   { key: 'soft-background', label: 'Soft background', note: 'The background blurred, the figures sharp' },
 ]
 
+/** A changed picture, or the original, chosen to compare. */
+export type IfChoice = WhatIf | 'original'
+
 /** What each change tests: if it makes the picture worse, this quality matters in it. */
 export type Quality = 'accents' | 'temperature' | 'contrast' | 'lightness' | 'film' | 'saturation' | 'detail' | 'direction' | 'space' | 'texture' | 'depth'
 
@@ -1006,4 +1009,100 @@ export function findTaste(passports: VisualPassport[]): Taste {
     .slice(0, 10)
     .map((m) => ({ hex: toHex(...labToRgb(...m.lab)), share: m.share }))
   return { pictures: passports.length, traits, colours }
+}
+
+// --- which picture is closest to the sample ----------------------------------
+
+export interface Likeness {
+  total: number
+  parts: { key: 'silhouette' | 'colours' | 'tone' | 'composition' | 'accents'; label: string; value: number }[]
+  /** The candidate's main shapes, dark on light, to see next to the sample's. */
+  silhouette: string
+}
+
+/** The main shapes on a small square grid: once as placed in the frame, once fitted to their own box. */
+function shapeGrids(image: HTMLImageElement) {
+  const picture = readLab(image, SIDE)
+  const { mask } = findShapeMask(picture)
+  const { width, height } = picture
+  const n = 32
+  const framed = new Float32Array(n * n), fitted = new Float32Array(n * n)
+  let x0 = width, y0 = height, x1 = 0, y1 = 0, area = 0
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (mask[y * width + x]) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); area++ }
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!mask[y * width + x]) continue
+      framed[Math.min(n - 1, Math.floor(y / height * n)) * n + Math.min(n - 1, Math.floor(x / width * n))] += 1
+      if (x1 > x0 && y1 > y0) fitted[Math.min(n - 1, Math.floor((y - y0) / (y1 - y0 + 1) * n)) * n + Math.min(n - 1, Math.floor((x - x0) / (x1 - x0 + 1) * n))] += 1
+    }
+  }
+  const binary = (grid: Float32Array) => {
+    const max = Math.max(...grid) || 1
+    return grid.map((v) => (v > max * 0.25 ? 1 : 0))
+  }
+  return { framed: binary(framed), fitted: binary(fitted), share: area / (width * height), url: drawSilhouette(mask, width, height) }
+}
+
+function overlap(a: Float32Array, b: Float32Array) {
+  let both = 0, either = 0
+  for (let i = 0; i < a.length; i++) { both += a[i] && b[i] ? 1 : 0; either += a[i] || b[i] ? 1 : 0 }
+  return either ? both / either : 0
+}
+
+/** How close two palettes are: each colour's distance to the nearest colour of the other, by share. */
+function paletteLikeness(a: PaletteColor[], b: PaletteColor[]) {
+  const side = (from: PaletteColor[], to: PaletteColor[]) => {
+    const targets = to.map((color) => hexToLab(color.hex))
+    let sum = 0, weight = 0
+    for (const color of from) {
+      const lab = hexToLab(color.hex)
+      const nearest = Math.min(...targets.map((t) => Math.hypot(lab[0] - t[0], lab[1] - t[1], lab[2] - t[2])))
+      sum += nearest * color.share; weight += color.share
+    }
+    return weight ? sum / weight : 50
+  }
+  const distance = (side(a, b) + side(b, a)) / 2
+  return Math.exp(-distance / 18)
+}
+
+const closeness = (a: number, b: number, scale: number) => Math.exp(-Math.abs(a - b) / scale)
+
+/**
+ * How much a picture looks like the sample, part by part, from 0 to 1. What the painter found the
+ * sample needs (from the What if sorting) counts double.
+ */
+export function likeness(sampleImage: HTMLImageElement, sample: VisualPassport, candidateImage: HTMLImageElement, matters: Set<Quality> = new Set()): Likeness {
+  const candidate = analyzePicture(candidateImage)
+  const a = shapeGrids(sampleImage), b = shapeGrids(candidateImage)
+  // A shape turned the other way is still the same shape.
+  const mirror = (grid: Float32Array) => { const n = Math.sqrt(grid.length), out = new Float32Array(grid.length); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) out[y * n + x] = grid[y * n + n - 1 - x]; return out }
+  const silhouette = 0.3 * Math.max(overlap(a.framed, b.framed), overlap(a.framed, mirror(b.framed)))
+    + 0.5 * Math.max(overlap(a.fitted, b.fitted), overlap(a.fitted, mirror(b.fitted))) + 0.2 * closeness(a.share, b.share, 0.1)
+  const histogram = sample.histogram.reduce((sum, v, i) => sum + Math.min(v, candidate.histogram[i] ?? 0), 0)
+  const tone = 0.5 * histogram + 0.25 * closeness(sample.contrast.value, candidate.contrast.value, 8) + 0.25 * closeness(sample.brightness.value, candidate.brightness.value, 12)
+  const colours = 0.6 * paletteLikeness(sample.palette, candidate.palette) + 0.2 * closeness(sample.saturation.value, candidate.saturation.value, 8)
+    + 0.2 * (sample.temperature.label === candidate.temperature.label ? 1 : 0.5)
+  const composition = 0.6 * Math.exp(-Math.hypot(sample.weightCenter.x - candidate.weightCenter.x, sample.weightCenter.y - candidate.weightCenter.y) / 0.2)
+    + 0.4 * closeness(sample.emptySpace, candidate.emptySpace, 0.15)
+  const accents = sample.accents.length === 0 ? (candidate.accents.length === 0 ? 1 : 0.6)
+    : candidate.accents.length === 0 ? 0.2 : paletteLikeness(sample.accents.map((c) => ({ ...c, share: 1 })), candidate.accents.map((c) => ({ ...c, share: 1 })))
+  const parts: Likeness['parts'] = [
+    { key: 'silhouette', label: 'Silhouette', value: silhouette },
+    { key: 'colours', label: 'Colours', value: colours },
+    { key: 'tone', label: 'Light and dark', value: tone },
+    { key: 'composition', label: 'Composition', value: composition },
+    { key: 'accents', label: 'Accents', value: accents },
+  ]
+  const needs: Record<Likeness['parts'][number]['key'], Quality[]> = {
+    silhouette: [], colours: ['temperature', 'saturation', 'film'], tone: ['lightness', 'contrast'], composition: ['space', 'direction'], accents: ['accents'],
+  }
+  // The silhouette matters most here, then whatever the sorting said the sample needs.
+  const weights = parts.map((part) => (part.key === 'silhouette' ? 2 : 1) * (needs[part.key].some((q) => matters.has(q)) ? 2 : 1))
+  const total = parts.reduce((sum, part, n) => sum + part.value * weights[n], 0) / weights.reduce((sum, w) => sum + w, 0)
+  return { total, parts, silhouette: b.url }
+}
+
+/** The sample's own silhouette, the same way, for showing next to the candidates'. */
+export function sampleSilhouette(image: HTMLImageElement) {
+  return shapeGrids(image).url
 }
