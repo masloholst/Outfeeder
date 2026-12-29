@@ -159,7 +159,7 @@ function findPalette(rgb: Float32Array, lab: Float32Array, count: number, k = 12
       }
     }
   }
-  return groups
+  const palette = groups
     .filter((group) => group.n / count >= 0.01)
     .map((group) => ({
       hex: toHex(group.r / group.n, group.g / group.n, group.b / group.n),
@@ -168,6 +168,32 @@ function findPalette(rgb: Float32Array, lab: Float32Array, count: number, k = 12
     }))
     .sort((a, b) => b.share - a.share)
     .slice(0, 8)
+  return withLightest(rgb, lab, count, palette)
+}
+
+/** Small light parts, such as white birds on a dark picture, get lost in the averages and come out
+ * beige or pink. Their own colour is added when no palette colour is near it. */
+function withLightest(rgb: Float32Array, lab: Float32Array, count: number, palette: PaletteColor[]): PaletteColor[] {
+  const order = Array.from({ length: count }, (_, i) => i).sort((a, b) => lab[b * 3] - lab[a * 3])
+  const top = order.slice(0, Math.max(1, Math.round(count * 0.01)))
+  const core = [0, 0, 0]
+  for (const i of top) { core[0] += lab[i * 3]; core[1] += lab[i * 3 + 1]; core[2] += lab[i * 3 + 2] }
+  core.forEach((_, axis) => { core[axis] /= top.length })
+  const sum = [0, 0, 0, 0]
+  let n = 0
+  for (let i = 0; i < count; i++) {
+    if (Math.hypot(lab[i * 3] - core[0], lab[i * 3 + 1] - core[1], lab[i * 3 + 2] - core[2]) > 14) continue
+    sum[0] += rgb[i * 3]; sum[1] += rgb[i * 3 + 1]; sum[2] += rgb[i * 3 + 2]; sum[3] += lab[i * 3]; n++
+  }
+  if (n < count * 0.004) return palette
+  const color = { hex: toHex(sum[0] / n, sum[1] / n, sum[2] / n), share: n / count, lightness: sum[3] / n }
+  const own = toLab(sum[0] / n, sum[1] / n, sum[2] / n)
+  const near = palette.some((entry) => {
+    const other = toLab(parseInt(entry.hex.slice(1, 3), 16), parseInt(entry.hex.slice(3, 5), 16), parseInt(entry.hex.slice(5, 7), 16))
+    return Math.hypot(own[0] - other[0], own[1] - other[1], own[2] - other[2]) < 10
+  })
+  if (near) return palette
+  return [...palette, color].sort((a, b) => b.share - a.share)
 }
 
 /** The average colour of the lightest or darkest few percent of the picture. */

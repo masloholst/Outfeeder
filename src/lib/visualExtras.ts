@@ -118,6 +118,8 @@ export interface Silhouette {
   spread: number
   label: string
   note: string
+  /** How much of each of 24 × 24 parts of the picture the figure covers, row by row, to compare figures. */
+  grid: number[]
 }
 
 /** Groups the border of the picture into a few background colours, then keeps what differs from all of them. */
@@ -418,7 +420,7 @@ function drawSilhouette(mask: Uint8Array, width: number, height: number) {
   return big.toDataURL('image/png')
 }
 
-function describeSilhouette(mask: Uint8Array, width: number, height: number, parts: number): Omit<Silhouette, 'url'> {
+function describeSilhouette(mask: Uint8Array, width: number, height: number, parts: number): Omit<Silhouette, 'url' | 'grid'> {
   let area = 0, edge = 0
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -545,11 +547,24 @@ export interface VisualExtras {
   light: LightShadow
 }
 
+/** The figure on a coarse grid: the share of each part it covers. */
+function maskGrid(mask: Uint8Array, width: number, height: number, side = 24) {
+  const sum = new Float32Array(side * side), n = new Float32Array(side * side)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const cell = Math.min(side - 1, Math.floor(y * side / height)) * side + Math.min(side - 1, Math.floor(x * side / width))
+      sum[cell] += mask[y * width + x] ? 1 : 0
+      n[cell]++
+    }
+  }
+  return Array.from(sum, (v, c) => (n[c] ? Math.round(v / n[c] * 100) / 100 : 0))
+}
+
 export function analyzeExtras(image: HTMLImageElement): VisualExtras {
   const picture = readLab(image, SIDE)
   const { mask, parts } = findShapeMask(picture)
   return {
-    silhouette: { url: drawSilhouette(mask, picture.width, picture.height), ...describeSilhouette(mask, picture.width, picture.height, parts) },
+    silhouette: { url: drawSilhouette(mask, picture.width, picture.height), ...describeSilhouette(mask, picture.width, picture.height, parts), grid: maskGrid(mask, picture.width, picture.height) },
     edges: findEdgeKinds(picture, mask),
     light: findLightShadow(picture, mask),
   }

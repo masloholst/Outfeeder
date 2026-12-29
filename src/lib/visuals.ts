@@ -85,10 +85,38 @@ async function moveInbox() {
   }
 }
 
-export async function addVisual(file: Blob, name: string): Promise<Visual> {
+// A masterpiece is a Visual picture like the others; its file name says what it is, and each new
+// version of it gets a new file, so no device keeps showing an old copy.
+const masterpiecePath = (id: string) => `${currentUserId}/visual-${id}-masterpiece-${Date.now()}.png`
+export const isMasterpiece = (visual: Visual) => visual.image_path.includes('-masterpiece-')
+
+export function addMasterpiece(file: Blob): Promise<Visual> {
+  return addVisual(file, 'masterpiece.png', masterpiecePath)
+}
+
+/** Saves a new version of a masterpiece in place of the old one. */
+export async function replaceMasterpiece(visual: Visual, file: Blob): Promise<Visual> {
+  const next = { ...visual, image_path: masterpiecePath(visual.id) }
+  const upload = await backend.storage.from('outfits').upload(next.image_path, file, { contentType: file.type, upsert: false })
+  if (upload.error) throw upload.error
+  if (isAccount()) {
+    const { error } = await backend.from('visuals').update({ image_path: next.image_path }).eq('id', visual.id)
+    if (error) {
+      await backend.storage.from('outfits').remove([next.image_path])
+      throw error
+    }
+  } else {
+    writeLocalVisuals(readLocalVisuals().map((entry) => (entry.id === visual.id ? next : entry)))
+  }
+  // The old version only takes space, so its removal may fail quietly.
+  await backend.storage.from('outfits').remove([visual.image_path])
+  return next
+}
+
+export async function addVisual(file: Blob, name: string, pathOf?: (id: string) => string): Promise<Visual> {
   const id = crypto.randomUUID()
   const extension = name.split('.').pop()?.toLowerCase() || 'jpg'
-  const visual = { id, image_path: `${currentUserId}/visual-${id}.${extension}`, created_at: new Date().toISOString() }
+  const visual = { id, image_path: pathOf ? pathOf(id) : `${currentUserId}/visual-${id}.${extension}`, created_at: new Date().toISOString() }
   if (isAccount()) {
     // The row first: if the account can't keep Visual pictures, no file is left behind.
     const { error } = await backend.from('visuals').insert({ ...visual, user_id: currentUserId })
