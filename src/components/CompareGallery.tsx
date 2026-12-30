@@ -10,13 +10,15 @@ import { analyzeExtras, sampleSilhouette, setShapeTaps } from '../lib/visualExtr
 import { tapsOf } from '../lib/silhouetteTaps'
 import { ORDER_KEY, orderedSections, readOrder } from '../lib/compareOrder'
 import type { VisualExtras } from '../lib/visualExtras'
+import { readCachedRows, saveCachedRow } from '../lib/compareCache'
 import { loadReferences, readReferences, writeReferences } from '../lib/compareReferences'
 import { scoreSketch } from '../lib/sketchScore'
 import type { SketchScore } from '../lib/sketchScore'
 import { ColorWheel, CompositionMap } from './VisualView'
 
 /** version changes when the picture itself changes, as a masterpiece does. */
-export interface GalleryPicture { id: string; url: () => Promise<string>; version?: string }
+/** thumb: a light copy, enough for the small cell, used when the measures are already saved. */
+export interface GalleryPicture { id: string; url: () => Promise<string>; thumb?: () => Promise<string>; version?: string }
 
 interface Row { picture: string; palette: PaletteColor[]; accents: PaletteColor[]; silhouette: string; scheme: string; passport: VisualPassport; extras: VisualExtras; tap: string }
 
@@ -57,6 +59,19 @@ async function measure(picture: GalleryPicture): Promise<Row> {
     tap: stamp(picture),
   }
   rows.set(picture.id, row)
+  const { picture: _shown, ...kept } = row
+  void _shown
+  saveCachedRow({ id: picture.id, tap: row.tap, row: kept })
+  return row
+}
+
+/** Measures saved on this device from the same version of the picture, with a light copy to show. */
+async function fromSaved(picture: GalleryPicture, saved: Map<string, { tap: string; row: unknown }>): Promise<Row | null> {
+  const entry = saved.get(picture.id)
+  if (!entry || entry.tap !== stamp(picture)) return null
+  const url = await (picture.thumb ?? picture.url)()
+  const row = { ...(entry.row as Omit<Row, 'picture'>), picture: url, tap: entry.tap }
+  rows.set(picture.id, row)
   return row
 }
 
@@ -68,11 +83,26 @@ const ROW_COLUMNS = { gridTemplateColumns: `1.5rem repeat(${COLUMNS.length}, 9re
 /** groups: when given, the rows are split under the name of each category, those with none last.
  * A row dragged into another category moves the picture into it (onCategory). */
 export function CompareGallery({ pictures, onOpen, onDelete, groups, onCategory }: { pictures: GalleryPicture[]; onOpen: (id: string) => void; onDelete?: (id: string) => void; groups?: { names: string[]; of: Record<string, string> }; onCategory?: (id: string, name: string) => void }) {
+  const [shownUrls, setShownUrls] = useState<Record<string, string>>({})
   const [measured, setMeasured] = useState<Record<string, Row | 'failed'>>(() => Object.fromEntries(pictures.flatMap((p) => (isCurrent(p) ? [[p.id, rows.get(p.id)!]] : []))))
 
   useEffect(() => {
     let active = true
     void (async () => {
+      // Everything measured before shows at once; only new or changed pictures are measured.
+      // The pictures themselves show at once; their measures follow.
+      void Promise.all(pictures.map(async (picture) => {
+        if (isCurrent(picture)) return
+        const url = await (picture.thumb ?? picture.url)().catch(() => null)
+        if (url && active) setShownUrls((current) => ({ ...current, [picture.id]: url }))
+      }))
+      const saved = await readCachedRows()
+      await Promise.all(pictures.map(async (picture) => {
+        if (isCurrent(picture)) return
+        const row = await fromSaved(picture, saved).catch(() => null)
+        if (row && active) setMeasured((current) => ({ ...current, [picture.id]: row }))
+      }))
+      if (!active) return
       for (const picture of pictures) {
         if (isCurrent(picture)) {
           const row = rows.get(picture.id)!
@@ -182,7 +212,7 @@ export function CompareGallery({ pictures, onOpen, onDelete, groups, onCategory 
                 </h3>
               )}
                 <div className="space-y-2">
-                  {section.pictures.map((picture) => <CompareRow key={picture.id} id={picture.id} row={measured[picture.id]} reference={references.includes(picture.id)} hasReference={section.hasReference} score={scores[picture.id] ?? null} onReference={() => toggleReference(picture.id)} onOpen={() => onOpen(picture.id)} onDelete={onDelete && (() => onDelete(picture.id))} />)}
+                  {section.pictures.map((picture) => <CompareRow key={picture.id} id={picture.id} row={measured[picture.id]} shownUrl={shownUrls[picture.id]} reference={references.includes(picture.id)} hasReference={section.hasReference} score={scores[picture.id] ?? null} onReference={() => toggleReference(picture.id)} onOpen={() => onOpen(picture.id)} onDelete={onDelete && (() => onDelete(picture.id))} />)}
                 </div>
             </section>
           ))}
@@ -194,7 +224,7 @@ export function CompareGallery({ pictures, onOpen, onDelete, groups, onCategory 
   )
 }
 
-function CompareRow({ id, row, reference, hasReference, score, onReference, onOpen, onDelete }: { id: string; row: Row | 'failed' | undefined; reference: boolean; hasReference: boolean; score: SketchScore | null; onReference: () => void; onOpen: () => void; onDelete?: () => void }) {
+function CompareRow({ id, row, shownUrl, reference, hasReference, score, onReference, onOpen, onDelete }: { id: string; row: Row | 'failed' | undefined; shownUrl?: string; reference: boolean; hasReference: boolean; score: SketchScore | null; onReference: () => void; onOpen: () => void; onDelete?: () => void }) {
   const [asking, setAsking] = useState(false)
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id })
   // Small cells: what is drawn inside is made to fit, whatever size it has in the breakdown.
@@ -243,7 +273,14 @@ function CompareRow({ id, row, reference, hasReference, score, onReference, onOp
         )}
       </div>
       {!row || row === 'failed' ? (
-        <div className={`${cell} col-span-full text-sm text-neutral-500`} style={{ gridColumn: `2 / span ${COLUMNS.length}` }}>{row === 'failed' ? 'Could not measure this picture.' : 'Measuring…'}</div>
+        <>
+        {shownUrl && (
+          <button type="button" onClick={onOpen} title="Break down this picture" className={`${cell} sticky left-6 z-[1] hover:border-neutral-400`}>
+            <img src={shownUrl} alt="" className="max-h-full max-w-full object-contain" draggable={false} />
+          </button>
+        )}
+        <div className={`${cell} col-span-full text-sm text-neutral-500`} style={{ gridColumn: `${shownUrl ? 3 : 2} / span ${COLUMNS.length - (shownUrl ? 1 : 0)}` }}>{row === 'failed' ? 'Could not measure this picture.' : 'Measuring…'}</div>
+        </>
       ) : (
         <>
           <button type="button" onClick={onOpen} title="Break down this picture" className={`${cell} sticky left-6 z-[1] hover:border-neutral-400`}>

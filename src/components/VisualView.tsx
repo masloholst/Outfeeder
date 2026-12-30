@@ -82,7 +82,7 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
     saveCategories({ ...base, of })
   }
   const shownVisuals = useMemo(() => visuals ?? [], [visuals])
-  const tastePictures = useMemo(() => shownVisuals.map((visual) => ({ id: visual.id, url: () => openShown(visual), version: visual.image_path })), [shownVisuals])
+  const tastePictures = useMemo(() => shownVisuals.map((visual) => ({ id: visual.id, url: () => openShown(visual), thumb: () => shownPictures.get(visual.id) ? openShown(visual) : getThumbnailUrl('outfits', visual.image_path), version: visual.image_path })), [shownVisuals])
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -114,13 +114,20 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
   const [saving, setSaving] = useState(0)
 
   /** Several pictures at once are only saved to the gallery, one after another. */
-  async function saveFiles(files: File[]) {
-    setSaving(files.length)
+  async function saveFiles(files: File[], category = '') {
+    setSaving((count) => count + files.length)
     let failed = 0
     for (const file of files) {
       try {
         const visual = await addVisual(file, file.name)
         setVisuals((current) => [visual, ...(current ?? [])])
+        if (category) {
+          setCategories((current) => {
+            const next = { ...current, of: { ...current.of, [visual.id]: category } }
+            writeCategories(next)
+            return next
+          })
+        }
       } catch (cause) {
         console.error('Could not save a picture to Visual', cause)
         failed++
@@ -129,6 +136,30 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
     }
     if (failed) setError(`Couldn’t save ${failed} of ${files.length} pictures. Please try those again.`)
   }
+
+  // Ctrl+V puts the pictures into Visual, into the category under the mouse.
+  const hoverCategory = useRef('')
+  const pasteRef = useRef<(files: File[]) => void>(() => undefined)
+  useEffect(() => {
+    pasteRef.current = (files) => { setError(null); void saveFiles(files, hoverCategory.current) }
+  })
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target
+      if (target instanceof HTMLElement && target.closest('input, textarea, [contenteditable="true"]')) return
+      const clipboard = event.clipboardData
+      if (!clipboard) return
+      const fromItems = Array.from(clipboard.items).filter((item) => item.kind === 'file' && item.type.startsWith('image/')).map((item) => item.getAsFile()).filter((file): file is File => file !== null)
+      const files = fromItems.length ? fromItems : Array.from(clipboard.files).filter((file) => file.type.startsWith('image/'))
+      if (!files.length) return
+      // Before the app's own paste, which would add the picture to the outfits.
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      pasteRef.current(files)
+    }
+    window.addEventListener('paste', onPaste, true)
+    return () => window.removeEventListener('paste', onPaste, true)
+  }, [])
 
   function openFile(event: React.ChangeEvent<HTMLInputElement>) {
     const files = [...(event.target.files ?? [])]
@@ -238,7 +269,7 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
               if ((categories.of[visual.id] ?? '') !== compareCategory) setCategoryOf(visual.id, compareCategory)
             }} />}
             {orderedSections(shownVisuals, categories.names.length > 0 ? categories : undefined).map((section) => (
-            <section key={section.name ?? 'all'} aria-label={section.name === null ? undefined : section.name || 'No category'} className="mb-4">
+            <section key={section.name ?? 'all'} aria-label={section.name === null ? undefined : section.name || 'No category'} className="mb-4" onPointerEnter={() => { hoverCategory.current = section.name ?? '' }} onPointerLeave={() => { hoverCategory.current = '' }}>
               {section.name !== null && (
                 <h3 className="mb-1.5 text-sm font-semibold text-neutral-900">
                   {section.name || 'No category'} <span className="font-normal text-neutral-500">{section.items.length}</span>
@@ -255,6 +286,18 @@ export default function VisualView({ layout }: { layout: 'grid' | 'rows' }) {
                   >
                     <Thumbnail path={visual.image_path} />
                   </button>
+                  {section.name === '' && (
+                    // Pictures with no category get one right under them.
+                    <div className="mt-1 [&_select]:w-full [&_select]:max-w-none">
+                      <CategoryChooser
+                        value=""
+                        names={categories.names}
+                        label="Category of this picture"
+                        onChange={(value) => setCategoryOf(visual.id, value)}
+                        onAdd={(name) => setCategoryOf(visual.id, name, addCategory(name))}
+                      />
+                    </div>
+                  )}
                   {isMasterpiece(visual) && (
                     <span title="Masterpiece" className="pointer-events-none absolute bottom-1 left-1 flex h-6 items-center gap-1 rounded-full bg-neutral-900/80 px-2 text-[11px] text-white">
                       <Sparkles size={12} /> Masterpiece

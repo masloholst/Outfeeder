@@ -176,7 +176,8 @@ export function forgetOtherPictures(userId: string, current: { bucket: PictureBu
   }))
   return withPictureCache(async (cache) => {
     for (const request of await cache.keys()) {
-      if (request.url.includes(`/${userId}/`) && !keep.has(request.url)) await cache.delete(request)
+      // Visual pictures are not in these lists: they are kept, so Visual and Compare open at once.
+      if (request.url.includes(`/${userId}/`) && !request.url.includes(`/${userId}/visual-`) && !keep.has(request.url)) await cache.delete(request)
     }
   })
 }

@@ -267,6 +267,7 @@ export default function SideBySide({ list: all, start, category, urlOf, onClose,
           const arrow = 'flex h-8 w-8 items-center justify-center rounded-full border border-neutral-300 bg-white text-neutral-800 hover:border-neutral-500 disabled:opacity-30'
           return (
             <div key={side} className="flex min-h-0 flex-col gap-2" data-side={side}>
+              {(() => { const bar = (
               <div className="flex items-center gap-2">
                 <button type="button" onClick={() => turn(side, -1)} disabled={master || list.length < 3} aria-label="Previous picture" title="Previous picture" className={arrow}><ChevronLeft size={18} /></button>
                 <span className="min-w-12 text-center text-xs text-neutral-600">{master ? '' : `${at + 1} / ${list.length}`}</span>
@@ -280,11 +281,12 @@ export default function SideBySide({ list: all, start, category, urlOf, onClose,
                   <Sparkles size={15} /> Masterpiece
                 </button>
               </div>
-              {master ? (
+              )
+              return master ? (
                 <>
-                  {loading ? <div className="flex min-h-0 flex-1 items-center justify-center"><CatLoader /></div> : masterUrl && size
-                    ? <MasterView url={masterUrl} size={size} piece={piece} onPiece={putPiece} />
-                    : <div className="flex min-h-0 flex-1 items-center justify-center rounded-lg bg-neutral-100"><p className="max-w-xs px-4 text-center text-sm text-neutral-600">Empty yet. Draw around a part of the picture on the other side: it comes here, at the same place.</p></div>}
+                  {loading ? <>{bar}<div className="flex min-h-0 flex-1 items-center justify-center"><CatLoader /></div></> : masterUrl && size
+                    ? <MasterView url={masterUrl} size={size} piece={piece} onPiece={putPiece} bar={bar} />
+                    : <>{bar}<div className="flex min-h-0 flex-1 items-center justify-center rounded-lg bg-neutral-100"><p className="max-w-xs px-4 text-center text-sm text-neutral-600">Empty yet. Draw around a part of the picture on the other side: it comes here, at the same place.</p></div></>}
                   <div className="flex shrink-0 justify-center gap-2">
                     {piece && (
                       <button type="button" onClick={() => void settle()} className="flex h-9 items-center gap-1.5 rounded-full bg-emerald-700 px-3 text-sm text-white hover:bg-emerald-800">
@@ -309,8 +311,8 @@ export default function SideBySide({ list: all, start, category, urlOf, onClose,
                 <PictureSide key={visual.id} visual={visual} urlOf={urlOf} onCut={(outline) => void addPart(visual, outline, side).catch((cause) => {
                   console.error('Could not add the part to the masterpiece', cause)
                   setError('Couldn’t add the part. Please try again.')
-                })} onDelete={() => onDelete(visual)} />
-              ) : null}
+                })} onDelete={() => onDelete(visual)} bar={bar} />
+              ) : bar })()}
             </div>
           )
         })}
@@ -320,7 +322,12 @@ export default function SideBySide({ list: all, start, category, urlOf, onClose,
 }
 
 /** A picture as large as its side allows; drawing around a part of it cuts that part. */
-function PictureSide({ visual, urlOf, onCut, onDelete }: { visual: Visual; urlOf: (visual: Visual) => Promise<string>; onCut: (outline: Point[]) => void; onDelete: () => void }) {
+/** The bar, with the arrows and the Masterpiece button, sits right over the picture, as wide as it. */
+const barStyle = (width: number | undefined) => (width ? { width, minWidth: 'min(100%, 17rem)' } : { width: '100%' })
+/** The room the bar takes above the picture, with its gap. */
+const BAR = 42
+
+function PictureSide({ visual, urlOf, onCut, onDelete, bar }: { visual: Visual; urlOf: (visual: Visual) => Promise<string>; onCut: (outline: Point[]) => void; onDelete: () => void; bar: React.ReactNode }) {
   const [url, setUrl] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null)
@@ -340,7 +347,7 @@ function PictureSide({ visual, urlOf, onCut, onDelete }: { visual: Visual; urlOf
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  const scale = natural ? Math.min(room.width / natural.width, room.height / natural.height) : 0
+  const scale = natural ? Math.max(0, Math.min(room.width / natural.width, (room.height - BAR) / natural.height)) : 0
   const size = natural ? { width: natural.width * scale, height: natural.height * scale } : null
 
   const [outline, setOutline] = useState<Point[]>([])
@@ -361,7 +368,8 @@ function PictureSide({ visual, urlOf, onCut, onDelete }: { visual: Visual; urlOf
 
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center gap-2">
-      <div ref={box} className="flex min-h-0 w-full flex-1 items-center justify-center">
+      <div ref={box} className="flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-2">
+        <div className="shrink-0" style={barStyle(size?.width)}>{bar}</div>
         {url ? (
           <div className="relative" style={size ? { width: size.width, height: size.height } : undefined}>
             <img src={url} alt="" draggable={false} onLoad={(event) => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} className={size ? 'block h-full w-full select-none' : 'invisible absolute'} />
@@ -401,7 +409,7 @@ function PictureSide({ visual, urlOf, onCut, onDelete }: { visual: Visual; urlOf
 }
 
 /** The masterpiece fitted into its side, with the loose part over it. */
-function MasterView({ url, size, piece, onPiece }: { url: string; size: { width: number; height: number }; piece: Piece | null; onPiece: (piece: Piece) => void }) {
+function MasterView({ url, size, piece, onPiece, bar }: { url: string; size: { width: number; height: number }; piece: Piece | null; onPiece: (piece: Piece) => void; bar: React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   const [room, setRoom] = useState({ width: 0, height: 0 })
   useLayoutEffect(() => {
@@ -411,13 +419,16 @@ function MasterView({ url, size, piece, onPiece }: { url: string; size: { width:
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  const k = Math.min(room.width / size.width, room.height / size.height) || 0
+  const k = Math.max(0, Math.min(room.width / size.width, (room.height - BAR) / size.height)) || 0
   return (
-    <div ref={box} className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg">
+    <div className="flex min-h-0 flex-1 flex-col items-center gap-2">
+    <div ref={box} className="flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-2 overflow-hidden rounded-lg">
+    <div className="shrink-0" style={barStyle(k ? size.width * k : undefined)}>{bar}</div>
       <div data-master-frame className="relative bg-[repeating-conic-gradient(#ececea_0_25%,#f6f6f4_0_50%)] bg-[length:24px_24px]" style={{ width: size.width * k, height: size.height * k }}>
         <img src={url} alt="The masterpiece" draggable={false} className="block h-full w-full select-none" />
         {piece && k > 0 && <LoosePiece piece={piece} k={k} onChange={onPiece} />}
       </div>
+    </div>
     </div>
   )
 }
